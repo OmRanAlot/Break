@@ -394,6 +394,8 @@ Sync mechanism: SharedPreferences.OnSharedPreferenceChangeListener + UPDATE_BLOC
 | B4 | Null action in onStartCommand crashes on OS service restart | service/BreakVpnService.java | — | [x] FIXED 2026-04-30 |
 | B5 | versionCode=1 blocks future Play Store updates | build.gradle | 85-86 | [x] FIXED 2026-06-26 |
 | B8 | Release builds use debug keystore — permanent key lock-in | build.gradle | 106 | [ ] TODO |
+| B16 | UI edits "don't save" — AppDetail saved to Default mode while no mode was active (load/enforcement read base policies); per-app delay overwrote the mode-wide delay for every app; scroll budget persisted with 1–30 / 15–120 clamps the UI exceeds | shared/activeModeSettings.js + prefs/BreakPrefs.java + bridge/SettingsModule.java + bridge/VPNModule.java | — | [x] FIXED 2026-12-14 (not yet verified on device) |
+| B17 | YouTube Shorts toggle had no effect — stale committed `assets/index.android.bundle` ran old save JS whenever Metro was unreachable; active Default mode kept `reels_detection=false` | android/app/src/main/assets/ + .gitignore + tests/static/test_085 | — | [x] FIXED 2026-12-14 (re-toggle on device to confirm) |
 
 ### 🟡 High
 
