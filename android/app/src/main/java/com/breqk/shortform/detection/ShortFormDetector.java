@@ -9,7 +9,8 @@ import android.view.accessibility.AccessibilityNodeInfo;
  *
  * Implementations:
  *   - InstagramDetector â€” detects Instagram Reels via clips_viewer_* view IDs
- *   - YouTubeDetector   â€” detects YouTube Shorts via Tier 0-4 ladder
+ *   - YouTubeDetector   -- detects YouTube Shorts via the player container IDs
+ *                          (rules in YouTubeShortsRules)
  *
  * Usage in ReelsInterventionService:
  *   DetectResult result = detector.detect(root);
