@@ -100,6 +100,7 @@ import com.Break.shortform.platform.instagram.InstagramViewIds;
 import com.Break.shortform.platform.youtube.YouTubeViewIds;
 import com.Break.shortform.detection.ShortFormDetector;
 import com.Break.shortform.detection.YouTubeDetector;
+import com.Break.shortform.detection.YouTubeShortsRules;
 import com.Break.shortform.budget.BudgetState;
 import com.Break.shortform.budget.BudgetHeartbeat;
 import com.Break.shortform.budget.HomeFeedCounter;
@@ -711,9 +712,10 @@ public class ReelsInterventionService extends AccessibilityService {
             // active window really is YouTube. If our own intervention overlay (or a
             // system window) is the active root, a YouTube STATE_CHANGED must not
             // reset state / dismiss the overlay -- the heartbeat handles that case.
+            // Same rule as the scroll path below (B21): YouTubeShortsRules.canTrustExitVerdict.
             if (packageName.equals(PKG_YOUTUBE) && stateMachine.isInReels()) {
                 CharSequence activePkg = root != null ? root.getPackageName() : null;
-                if (activePkg == null || !PKG_YOUTUBE.contentEquals(activePkg)) {
+                if (!YouTubeShortsRules.canTrustExitVerdict(activePkg)) {
                     Log.d(TAG, "[YT_SHORTS] STATE_CHANGED while in Shorts but active root pkg="
                             + activePkg + " -- not YouTube, keeping state");
                     if (root != null) root.recycle();
@@ -797,6 +799,22 @@ public class ReelsInterventionService extends AccessibilityService {
         // Delegates to InstagramDetector or YouTubeDetector (Step 2 refactor).
         if (!usedFastPath) {
             AccessibilityNodeInfo root = getRootInActiveWindow();
+
+            // [B21] YouTube exit guard for scrolls -- mirror of the B19 STATE_CHANGED
+            // guard above. When the "Time is up!" overlay shows, it becomes the active
+            // root, so a Shorts swipe read the overlay's tree, found no player, reset
+            // state and dismissed the overlay ~100 ms after showing it (flicker loop).
+            // Only a YouTube active root may end a Shorts session from a scroll.
+            if (packageName.equals(PKG_YOUTUBE) && stateMachine.isInReels()) {
+                CharSequence activePkg = root != null ? root.getPackageName() : null;
+                if (!YouTubeShortsRules.canTrustExitVerdict(activePkg)) {
+                    Log.d(TAG, "[YT_SHORTS] SCROLL while in Shorts but active root pkg="
+                            + activePkg + " -- not YouTube, keeping state");
+                    if (root != null) root.recycle();
+                    return;
+                }
+            }
+
             ShortFormDetector.DetectResult slowResult;
             if (packageName.equals(PKG_INSTAGRAM)) {
                 slowResult = instagramDetector.detect(root);

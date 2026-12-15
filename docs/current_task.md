@@ -3,6 +3,23 @@
 **Date Started:** 2026-06-30
 **Status:** `[x] Done — Home is the only mode editor; lock + editor page removed`
 
+## 2026-12-15 — Overlay flicker on YouTube Shorts (B21) + first-launch crash (B22)
+
+**Branch:** `bugs/shorts-overlay-flicker` (from `main`).
+
+**Found by:** on-device test of merged `main` on the Pixel 9 Pro XL.
+
+**B22:** manifest still declared `.lock.UninstallExpiryReceiver` (class deleted in
+`bea60ea`). First launch after install crashed with ClassNotFoundException and
+Android disabled the accessibility service. Fix: removed the `<receiver>`.
+
+**B21:** budget exhausted → "Time is up!" overlay shown, then dismissed ~100 ms
+later on every Shorts swipe. The overlay is the active window, so the scroll slow
+path saw no Shorts player and called `resetReelsState()`. Fix:
+`YouTubeShortsRules.canTrustExitVerdict()` — only a YouTube active root may end a
+Shorts session; used by both STATE_CHANGED (B19 guard) and the scroll path.
+Unit tests: `YouTubeShortsRulesTest.exitVerdict_*`.
+
 ## 2026-12-14 — Reels Lock In shown over launch intercept (B20)
 
 **Branch:** `bugs/youtube-shorts-detection`.
