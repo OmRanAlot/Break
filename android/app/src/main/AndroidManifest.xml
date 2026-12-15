@@ -105,20 +105,6 @@
         </receiver>
 
         <!--
-            Uninstall-lock expiry receiver.
-            Fired by AlarmManager when the 24-hour (or debug 60-second) cooldown elapses.
-            Also handles BOOT_COMPLETED to re-schedule the alarm after a device reboot.
-            Logcat tag: UNINSTALL_LOCK
-        -->
-        <receiver
-            android:name=".lock.UninstallExpiryReceiver"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-            </intent-filter>
-        </receiver>
-
-        <!--
             Legacy native accessibility gate. No longer the launcher: the React
             Native onboarding (PermissionsScreen) now requests the accessibility
             permission with proper UI, so this all-black pre-RN gate is bypassed.
