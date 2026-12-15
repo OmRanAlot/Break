@@ -675,29 +675,15 @@ public class ReelsInterventionService extends AccessibilityService {
                         ? event.getClassName().toString() : "(null)";
                 Log.d(TAG, "[SHORTS_CLASS] YouTube STATE_CHANGED className=" + eventClass);
 
-                // --- Floating overlay guard ---
-                // YouTube keeps Shorts UI elements (reel_time_bar, etc.) resident in a
-                // separate floating overlay window even when the user is on the home page.
-                // When this overlay updates, it fires TYPE_WINDOW_STATE_CHANGED with a
-                // generic Android class name (android.view.ViewGroup, android.widget.*).
-                // Calling isShortsLayout() on that floating window returns a false positive
-                // because getRootInActiveWindow() returns the overlay's root — which contains
-                // reel_time_bar with full-screen bounds [0,0,1008,2244].
-                //
-                // Fix: skip tree traversal for YouTube events whose className is a generic
-                // Android framework class. Real YouTube navigations always use proper
-                // YouTube-specific class names (e.g., com.google.android.apps.youtube.*).
-                // Generic class names = floating overlay, not real navigation.
-                //
-                // Evidence from log69.txt:
-                //   Real Shorts:       className=com.google.android.apps.youtube.app.watchwhile.MainActivity
-                //   Floating overlay:  className=android.view.ViewGroup  ← false positive
-                if (FrameworkClassFilter.isFrameworkClass(eventClass)) {
-                    Log.d(TAG, "[SHORTS_CLASS] Skipping tree traversal — generic class '" + eventClass
-                            + "' indicates floating overlay (not real navigation)");
-                    // Do not modify wasInReelsLayout — this is not a real navigation event.
-                    return;
-                }
+                // [B19] There is deliberately NO "framework class => floating overlay"
+                // early return here any more. On YouTube 21.47 switching between the
+                // Home and Shorts tabs fires STATE_CHANGED with className
+                // android.view.ViewGroup, so that guard swallowed every real tab switch
+                // (entry AND exit). The old false positive it tried to block came from
+                // reel_time_bar -- a window-sized node present on every YouTube screen --
+                // which is no longer a detection signal (see YouTubeViewIds).
+                // YouTubeShortsRules now requires a visible, full-screen player container
+                // in the active app window, so running detection here is safe.
 
                 // Tier 0: check class name via YouTubeDetector.checkClassNameTier0() — O(1).
                 // Returns true if className matches a known Shorts Activity/Fragment class.
@@ -715,11 +701,26 @@ public class ReelsInterventionService extends AccessibilityService {
             }
 
             // Run the appropriate detector — delegates to InstagramDetector or YouTubeDetector.
-            // For YouTube, use strict detection (Tier 1+2 only) when already in Shorts to
-            // avoid Tier 3 bottom-nav "Shorts" tab false positives on exit checks.
-            // Use lenient detect() on entry (!isInReels) so a view-ID rename doesn't break
-            // initial detection.
+            // For YouTube, use detectStrict when already in Shorts (same player-container
+            // rule as detect(), but without the YT_TREE_DUMP diagnostic on a miss).
+            // On entry (!isInReels) use detect(), which dumps the tree on a miss so a
+            // future YouTube view-ID rename can be diagnosed from logcat.
             AccessibilityNodeInfo root = getRootInActiveWindow();
+
+            // [B19] YouTube exit guard: only trust a "not in Shorts" verdict when the
+            // active window really is YouTube. If our own intervention overlay (or a
+            // system window) is the active root, a YouTube STATE_CHANGED must not
+            // reset state / dismiss the overlay -- the heartbeat handles that case.
+            if (packageName.equals(PKG_YOUTUBE) && stateMachine.isInReels()) {
+                CharSequence activePkg = root != null ? root.getPackageName() : null;
+                if (activePkg == null || !PKG_YOUTUBE.contentEquals(activePkg)) {
+                    Log.d(TAG, "[YT_SHORTS] STATE_CHANGED while in Shorts but active root pkg="
+                            + activePkg + " -- not YouTube, keeping state");
+                    if (root != null) root.recycle();
+                    return;
+                }
+            }
+
             ShortFormDetector.DetectResult detectResult;
             if (packageName.equals(PKG_INSTAGRAM)) {
                 detectResult = instagramDetector.detect(root);
@@ -800,25 +801,16 @@ public class ReelsInterventionService extends AccessibilityService {
             if (packageName.equals(PKG_INSTAGRAM)) {
                 slowResult = instagramDetector.detect(root);
             } else {
-                // [BG_PLAYER] Guard: YouTube keeps a background Shorts player alive as a floating
-                // overlay window. If getRootInActiveWindow() returns that overlay (identifiable by
-                // a generic Android framework class name), treat it as not-in-shorts rather than
-                // running detection against the overlay tree and getting a false positive.
-                String rootClass = (root != null && root.getClassName() != null)
-                        ? root.getClassName().toString() : "";
-                if (FrameworkClassFilter.isFrameworkClass(rootClass)) {
-                    Log.d(TAG, "[BG_PLAYER] Scroll slow path: YouTube root class='" + rootClass
-                            + "' is framework class -- skipping (background shorts player overlay)");
-                    slowResult = ShortFormDetector.DetectResult.notDetected();
-                } else if (stateMachine.isInReels()) {
-                    // Already confirmed in Shorts — use full detect() (Tier 1+2+3) so that
-                    // Tier 3 text scan can confirm we're still in Shorts when Tier 1/2 view IDs
-                    // are stale (YouTube updates them frequently). Tier 3 guards against the
-                    // bottom-nav "Shorts" tab via bounds check in scanNodeForShortsText().
-                    slowResult = youtubeDetector.detect(root);
-                } else {
-                    slowResult = youtubeDetector.detect(root);
-                }
+                // [B19] YouTube: no root-class guard. The old "[BG_PLAYER] framework-class
+                // root => background overlay" check rejected YouTube's REAL window, whose
+                // root is the DecorView (reported as android.widget.FrameLayout), so every
+                // Shorts swipe was dropped here. Background/overlay windows are rejected
+                // inside YouTubeShortsRules via the active-app-window check instead.
+                // In Shorts -> detectStrict (no tree-dump noise on every swipe);
+                // otherwise -> detect (dumps the tree on a miss, for ID discovery).
+                slowResult = stateMachine.isInReels()
+                        ? youtubeDetector.detectStrict(root)
+                        : youtubeDetector.detect(root);
             }
             confirmedInReels = slowResult.inShortForm;
             if (root != null)
@@ -1211,14 +1203,10 @@ public class ReelsInterventionService extends AccessibilityService {
      * budget accumulation when the user has left via Home button, app switcher,
      * or any other navigation that didn't fire a target-package accessibility event.
      *
-     * Three checks are performed:
+     * Two checks are performed:
      * 1. The active window package matches the expected Reels/Shorts app
-     * 2. (YouTube only) The root window class is NOT a generic Android framework class
-     *    — YouTube keeps Shorts UI elements alive in a floating overlay window even
-     *    after the user navigates to the home page; getRootInActiveWindow() can return
-     *    that overlay, which has package=YouTube but class=android.view.ViewGroup.
-     *    We reject it to avoid false-positive heartbeat accumulation.
-     * 3. The Reels/Shorts full-screen layout is still present
+     * 2. The Reels/Shorts full-screen player is still present (YouTube: detectStrict,
+     *    which also rejects nodes outside the active TYPE_APPLICATION window)
      *
      * If either check fails, the caller should stop the heartbeat and reset state.
      *
@@ -1245,40 +1233,21 @@ public class ReelsInterventionService extends AccessibilityService {
             return false;
         }
 
-        // Guard: YouTube keeps Shorts UI elements resident in a floating overlay window
-        // even after the user navigates back to the home page. getRootInActiveWindow()
-        // can return this floating overlay root, whose class is a generic Android
-        // framework class (e.g. "android.view.ViewGroup") rather than a real Activity.
-        // If we detect a generic framework root for YouTube, we cannot trust it to
-        // represent the real Shorts screen — skip the layout check and return false
-        // so the heartbeat does not falsely keep accumulating budget time.
-        //
-        // Instagram does not exhibit this floating-overlay pattern, so this guard
-        // only applies to YouTube.
-        //
-        // Filter: adb logcat -s REELS_WATCH | findstr "STILL_IN_REELS"
-        if (expectedPackage.equals(PKG_YOUTUBE)) {
-            CharSequence rootClass = root.getClassName();
-            String rootClassStr = rootClass != null ? rootClass.toString() : "";
-            if (FrameworkClassFilter.isFrameworkClass(rootClassStr)) {
-                Log.d(TAG, "[STILL_IN_REELS] YouTube root class='" + rootClassStr
-                        + "' is generic framework class → floating overlay, not real Shorts → false");
-                root.recycle();
-                return false;
-            }
-        }
+        // [B19] No YouTube root-class guard here any more. It used to return false when
+        // the root class was a framework class, but YouTube's real window root is the
+        // DecorView (android.widget.FrameLayout) -- so this killed Shorts state ~1s
+        // after every detection (first heartbeat tick). Overlay/background windows
+        // are rejected by YouTubeShortsRules' active-app-window check instead.
 
         // Package matches — verify the Reels/Shorts layout is still full-screen.
-        // The user might still be in Instagram but navigated away from Reels
-        // (e.g., tapped Home tab, opened DMs, etc.)
-        // For YouTube, use strict detection (Tier 1+2 only) to avoid the Tier 3 text
-        // scan falsely confirming Shorts via the bottom-nav "Shorts" tab.
-        // Use full detect() for YouTube so Tier 3 text scan confirms Shorts when
-        // Tier 1/2 view IDs are stale. Tier 3 rejects the bottom-nav tab via bounds
-        // check, so this does not reintroduce the B15 false-positive.
+        // The user might still be in the app but navigated away from Reels/Shorts
+        // (e.g., tapped the Home tab, opened a long-form video, search, DMs).
+        // YouTube uses detectStrict (player container only, no tree dump): with the
+        // text-scan tier gone, the bottom-nav "Shorts" tab can no longer keep the
+        // user "in Shorts" after leaving (B15).
         ShortFormDetector.DetectResult stillResult = expectedPackage.equals(PKG_INSTAGRAM)
                 ? instagramDetector.detect(root)
-                : youtubeDetector.detect(root);
+                : youtubeDetector.detectStrict(root);
         boolean inReels = stillResult.inShortForm;
         root.recycle();
 
