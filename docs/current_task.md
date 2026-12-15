@@ -3,6 +3,72 @@
 **Date Started:** 2026-06-30
 **Status:** `[x] Done — Home is the only mode editor; lock + editor page removed`
 
+## 2026-12-14 — Reels Lock In shown over launch intercept (B20)
+
+**Branch:** `bugs/youtube-shorts-detection`.
+
+**Bug (user):** opening Instagram auto-scrolls Home, which tripped the Reels
+scroll trigger and showed the "Lock In" popup on top of the launch intercept.
+
+**Fix:** guard at the top of `ReelsInterventionService.triggerIntervention()` —
+if `eventRouter.isLaunchInterceptShowing()` is true, log `[LOCKIN_SUPPRESSED]`
+and return. All five Lock In call sites go through this method. Added
+`LaunchInterceptor.isShowing()` and `AppEventRouter.isLaunchInterceptShowing()`.
+Compiles; not yet checked on device.
+
+## 2026-12-14 — YouTube Shorts detection never triggers (B19) + overlay stuck after leaving Shorts (B15)
+
+**Branch:** `bugs/youtube-shorts-detection` (from `bugs/ui-save-and-shorts-detection`).
+
+**Bug (user):** with Shorts Detection saved ON, scrolling YouTube Shorts never
+built up budget or showed the intervention. Instagram Reels works.
+
+**Root cause (from logcat + `uiautomator dump` on the Pixel, YouTube 21.47.485):**
+three guards in `ReelsInterventionService` assumed "framework class name =
+YouTube's floating background overlay". But YouTube's REAL window root is the
+DecorView (`android.widget.FrameLayout`) and Home<->Shorts tab switches fire
+STATE_CHANGED with `android.view.ViewGroup`. Result:
+- scroll slow path dropped every Shorts swipe (`[BG_PLAYER] ... skipping`);
+- `isStillInReels()` reset state on the first heartbeat tick, ~1 s after any
+  detection (`[STILL_IN_REELS] ... framework class -> false`);
+- tab-switch STATE_CHANGED events were ignored (no entry/exit there).
+The "overlay" was a misdiagnosis: `reel_time_bar` is a window-sized node on EVERY
+YouTube screen and was used as a Tier 2 Shorts signal. Also dead:
+`youtube_controls_seekbar` (gone), Tier 3 "Shorts" text scan (B15 cause),
+Tier 3B action buttons (not in the a11y tree any more).
+
+**Fix:**
+- New pure-Java `shortform/detection/YouTubeShortsRules.java`: Shorts = a player
+  container (`reel_recycler`, `reel_player_page_container`, `reel_watch_player`,
+  `reel_watch_fragment_root`, legacy `shorts_*`) that is visible + full-screen +
+  in the active app window. Same shape as Instagram's detector.
+- `YouTubeDetector` = adapter (live tree -> rules) + `[YT_SHORTS]` logging +
+  YT_TREE_DUMP on a miss. Tiers 2/3/3B removed. `detect` == `detectStrict` verdict.
+- `YouTubeViewIds`: verified IDs; removed `reel_time_bar`, `shorts_shelf_container`,
+  seekbar / secondary IDs.
+- `ReelsInterventionService`: removed the 3 framework-class guards; STATE_CHANGED
+  while in Shorts only exits if the active root is YouTube; slow path + still-in
+  checks use `detectStrict`.
+- `FullScreenCheck.isFullScreenBounds()` (pure) extracted for tests.
+
+**Tests:** `YouTubeShortsRulesTest` (11) replays sanitized uiautomator fixtures in
+`android/app/src/test/resources/fixtures/youtube/`. Mutation check: putting
+`reel_time_bar` back fails 4 tests.
+
+**Device verification (2026-12-14, Pixel 9 Pro XL, YouTube 21.47.485):**
+- Home feed scrolling: 62 `[YT_SHORTS]` verdicts, all false; long-form: none true.
+- Shorts tab: `[SHORTS_ACTIVE] active=true tier=TIER1`; one continuous ~6 min session;
+  budget 0 -> 300000 ms, then `[BUDGET] Scroll budget EXHAUSTED` ->
+  `Triggering immediate intervention` -> `Overlay shown (Time is up!)`.
+- B15: with the budget exhausted, YouTube Home + long-form for ~100 s -> 22 verdicts,
+  all false, no overlay. Lock In -> `active=false reason=reset`, overlay removed.
+- Unchanged (pre-existing sticky design, same as Instagram): with the overlay up,
+  system Home leaves it over the launcher until Lock In is tapped.
+
+**Test-harness gotcha:** do NOT run `uiautomator dump` while verifying the service
+live — a UiAutomation connection suppresses accessibility services and causes
+`root null` resets / `onDestroy` that look like detection bugs.
+
 ## 2026-12-14 — YouTube Shorts detection won't enable
 
 **Bug (user):** toggling Shorts Detection on for YouTube did nothing.

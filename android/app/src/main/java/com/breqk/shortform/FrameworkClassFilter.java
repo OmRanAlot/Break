@@ -89,13 +89,14 @@ public final class FrameworkClassFilter {
      * (android.view.*, android.widget.*, android.app.*) rather than an app-specific
      * Activity or Fragment class.
      *
-     * Used to distinguish real YouTube navigation events from floating overlay updates.
-     * YouTube keeps Shorts UI elements (reel_time_bar, etc.) resident in a floating
-     * window that fires TYPE_WINDOW_STATE_CHANGED with className=android.view.ViewGroup
-     * even when the user is on the home page.
+     * Used by app-switch detection and ContentFilter to ignore framework-class
+     * STATE_CHANGED events (floating system overlays, popups) that are not real
+     * foreground transitions.
      *
-     * Real navigations (entering the Shorts tab) always use proper YouTube class names
-     * like com.google.android.apps.youtube.app.watchwhile.MainActivity.
+     * Do NOT use it to judge YouTube Shorts (B19, 2026-12-14): YouTube 21.47 fires
+     * className=android.view.ViewGroup for real Home<->Shorts tab switches, and its
+     * real window root is the DecorView, which reports android.widget.FrameLayout.
+     * Treating either as "floating overlay" made Shorts detection never stick.
      *
      * @param className The class name from event.getClassName()
      * @return true if the class is a generic Android framework class (= overlay event)
