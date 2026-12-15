@@ -3,6 +3,19 @@
 **Date Started:** 2026-06-30
 **Status:** `[x] Done — Home is the only mode editor; lock + editor page removed`
 
+## 2026-12-14 — Reels Lock In shown over launch intercept (B20)
+
+**Branch:** `bugs/youtube-shorts-detection`.
+
+**Bug (user):** opening Instagram auto-scrolls Home, which tripped the Reels
+scroll trigger and showed the "Lock In" popup on top of the launch intercept.
+
+**Fix:** guard at the top of `ReelsInterventionService.triggerIntervention()` —
+if `eventRouter.isLaunchInterceptShowing()` is true, log `[LOCKIN_SUPPRESSED]`
+and return. All five Lock In call sites go through this method. Added
+`LaunchInterceptor.isShowing()` and `AppEventRouter.isLaunchInterceptShowing()`.
+Compiles; not yet checked on device.
+
 ## 2026-12-14 — YouTube Shorts detection never triggers (B19) + overlay stuck after leaving Shorts (B15)
 
 **Branch:** `bugs/youtube-shorts-detection` (from `bugs/ui-save-and-shorts-detection`).
