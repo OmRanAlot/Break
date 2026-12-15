@@ -3,6 +3,63 @@
 **Date Started:** 2026-06-30
 **Status:** `[x] Done — Home is the only mode editor; lock + editor page removed`
 
+## 2026-12-14 — YouTube Shorts detection won't enable
+
+**Bug (user):** toggling Shorts Detection on for YouTube did nothing.
+
+**Root cause:** a stale pre-built JS bundle (`android/app/src/main/assets/index.android.bundle`,
+committed 2026-11-02 in "made apk") ships inside every debug APK. When the app
+can't reach Metro at launch it silently runs that bundle. On the phone the
+running JS still used the OLD save path (`setAppFeature` per feature -> base
+`app_policies`), while the active `default` mode's `policy_overrides` pinned
+YouTube `reels_detection: false`. Mode beats base, so the toggle never took
+effect. Device prefs confirmed: base `reels_detection=true`, Default mode
+override `false`, `active_mode=default`. None of the 2026-12-14 save fixes
+were in that bundle.
+
+**Fix:** `git rm` the stale bundle; ignored it in `.gitignore`; new
+`tests/static/test_085_no_stale_js_bundle_in_assets.py` fails if any `*.bundle`
+lands in `src/main/assets` again. Release builds still get their bundle from
+the RN Gradle plugin (`build/generated/assets`). Rebuilt APK verified to contain
+no `index.android.bundle`.
+
+**Still to confirm on device:** re-toggle YouTube Shorts Detection and check
+`adb logcat -s ReactNativeJS | findstr ActiveModeSettings` shows
+`saving com.google.android.youtube into mode default`.
+
+## 2026-12-14 — UI edits don't save / revert to old values
+
+**Bug (user):** adjustments in the UI don't stick; screens show older values again.
+
+**Root causes (save path wrote a different layer than load + enforcement read):**
+
+1. `components/shared/activeModeSettings.js` — with NO active mode, AppDetail
+   saved toggles into `modes.default.policy_overrides`, but AppDetail's load and
+   native `BreakPrefs.isFeatureEnabled` read base `app_policies` in that state.
+   Toggle → Save → reopen showed the old value and nothing was enforced.
+   Fix: no active mode → merge into base `app_policies` via `saveAppPolicies`.
+2. Forced-pause delay was written to the mode-wide
+   `setting_overrides.delay_time_seconds`, and `getEffectiveDelaySecs` lets that
+   beat the per-app value. Saving app B's delay replaced app A's.
+   Fix: new per-app map `app_delay_overrides[pkg]` inside the mode
+   (`BreakPrefs.MODE_APP_DELAY_OVERRIDES`), checked first in
+   `getEffectiveDelaySecs`. Mode-wide value is kept as the fallback.
+3. Customize scroll budget: steppers allow allowance 0–15 and window 45–240,
+   but `SettingsModule.saveScrollBudget` clamped 1–30 / 15–120 and
+   `VPNModule.setScrollBudget` did `Math.max(1, …)`. 0m and >120m snapped back.
+   Fix: shared `BreakPrefs.clampScrollAllowance/clampScrollWindow` (0–30, 15–240).
+
+**Ruled out:** `assertBaseSettingsEditable` (no-op), default-mode seeding (only on
+empty store), onboarding `complete()` (only on finishing setup), ModesScreen stale
+state (stack screen, remounts each visit).
+
+**Tests:** `tests/unit/activeModeSettings.test.js` (new). Jest 77/77 pass.
+`test_060_file_size_limit` fails, already failing at HEAD (BreakPrefs 1530,
+AppUsageMonitor 1627 lines); this change adds 64 lines to BreakPrefs.
+
+**Logging:** new `[ActiveModeSettings] no active mode → saving …` (JS) and
+`[POLICY] mode app delay override pkg=…` (native, TAG unchanged).
+
 ## 2026-08-02 — Deletion prevention never fired (case-sensitivity bug)
 
 **Bug (user):** the deletion-prevention lock overlay never appeared when opening

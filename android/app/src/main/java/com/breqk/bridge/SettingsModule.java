@@ -205,13 +205,15 @@ public class SettingsModule extends ReactContextBaseJavaModule {
      * Persists scroll budget configuration to SharedPreferences.
      * Read by AppUsageMonitor.loadScrollBudgetFromPrefs() on service start.
      *
-     * @param allowanceMinutes Minutes of scroll allowed per window (clamped 1–30)
-     * @param windowMinutes    Window duration in minutes (clamped 15–120)
+     * @param allowanceMinutes Minutes of scroll allowed per window (clamped 0–30; 0 = block immediately)
+     * @param windowMinutes    Window duration in minutes (clamped 15–240)
      */
     @ReactMethod
     public void saveScrollBudget(int allowanceMinutes, int windowMinutes) {
-        int clampedAllowance = Math.max(1, Math.min(30, allowanceMinutes));
-        int clampedWindow = Math.max(15, Math.min(120, windowMinutes));
+        // Shared bounds (BreakPrefs) — must match the Customize steppers or the
+        // saved value snaps back on reload.
+        int clampedAllowance = BreakPrefs.clampScrollAllowance(allowanceMinutes);
+        int clampedWindow = BreakPrefs.clampScrollWindow(windowMinutes);
         Log.d(TAG, "[SAVE] saveScrollBudget allowance=" + clampedAllowance + "min window="
                 + clampedWindow + "min");
         if (!BreakPrefs.assertBaseSettingsEditable(reactContext, "saveScrollBudget")) return;
@@ -894,6 +896,21 @@ public class SettingsModule extends ReactContextBaseJavaModule {
             Log.e(TAG, "[MODE] deactivateMode error: " + e.getMessage());
             promise.reject("MODE_ERROR", e.getMessage());
         }
+    }
+
+    /** Reads the global mode-notifications toggle (default true). */
+    @ReactMethod
+    public void getModeNotifsEnabled(Callback callback) {
+        boolean enabled = BreakPrefs.isModeNotifsEnabled(reactContext);
+        Log.d(TAG, "[MODE] getModeNotifsEnabled → " + enabled);
+        callback.invoke(enabled);
+    }
+
+    /** Sets the global mode-notifications toggle. */
+    @ReactMethod
+    public void setModeNotifsEnabled(boolean enabled) {
+        Log.d(TAG, "[MODE] setModeNotifsEnabled=" + enabled);
+        BreakPrefs.setModeNotifsEnabled(reactContext, enabled);
     }
 
     // ═══════════════════════════════════════════════════════════════════════════

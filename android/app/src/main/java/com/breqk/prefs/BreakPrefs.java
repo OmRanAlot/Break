@@ -53,6 +53,14 @@ public final class BreakPrefs {
     public static final String KEY_DELAY_TIME_SECONDS = "delay_time_seconds";
     public static final String KEY_POPUP_DELAY_MINUTES = "popup_delay_minutes";
 
+    // Recurring overlay (per-mode "nag" setting, lives inside a mode's
+    // setting_overrides). When the active mode enables it, the intercept overlay
+    // re-shows on a fixed interval while a mode-intercepted app stays foreground.
+    public static final String KEY_RECURRING_OVERLAY = "recurring_overlay";
+    public static final String KEY_OVERLAY_INTERVAL_SECONDS = "overlay_interval_seconds";
+    /** Default gap between recurring overlay re-shows: 5 seconds. */
+    public static final int DEFAULT_OVERLAY_INTERVAL_SECONDS = 5;
+
     // Scroll threshold (Reels intervention)
     public static final String KEY_SCROLL_THRESHOLD = "scroll_threshold";
 
@@ -98,6 +106,12 @@ public final class BreakPrefs {
     public static final String KEY_ACTIVE_MODE = "active_mode";
     // How the mode was activated: "manual" or "schedule"
     public static final String KEY_ACTIVE_MODE_SOURCE = "active_mode_source";
+    // Global on/off for mode start/end + persistent notifications (default true).
+    // When false, ModeNotifier suppresses every mode-related notification.
+    public static final String KEY_MODE_NOTIFS_ENABLED = "mode_notifs_enabled";
+    // Per-mode setting (inside a mode's setting_overrides): show an ongoing
+    // (non-dismissible) notification the whole time that mode is active.
+    public static final String MODE_PERSISTENT_NOTIFICATION = "persistent_notification";
 
     // ── Feature flag keys (used inside per-app policy objects) ───────────────
     public static final String FEATURE_APP_OPEN_INTERCEPT = "app_open_intercept";
@@ -320,6 +334,33 @@ public final class BreakPrefs {
     public static final int DEFAULT_HOME_FEED_POST_LIMIT = 30;
     public static final int DEFAULT_SCROLL_WINDOW_MINUTES = 60;
 
+    // ── Scroll budget persistence bounds ─────────────────────────────────────
+    // Must cover every value the Customize steppers can produce (allowance 0–15,
+    // window 45–240). Previously the persist path clamped to 1–30 / 15–120, so a
+    // 0m allowance or a >120m window silently snapped back on the next reload.
+    public static final int MIN_SCROLL_ALLOWANCE_MINUTES = 0;
+    public static final int MAX_SCROLL_ALLOWANCE_MINUTES = 30;
+    public static final int MIN_SCROLL_WINDOW_MINUTES = 15;
+    public static final int MAX_SCROLL_WINDOW_MINUTES = 240;
+
+    /**
+     * Mode JSON key holding per-app forced-pause durations:
+     * {@code {"app_delay_overrides": {"com.instagram.android": 30, ...}}}.
+     * Written by AppDetail (via activeModeSettings.js) so each app keeps its own
+     * delay inside a mode instead of every app sharing one mode-wide value.
+     */
+    public static final String MODE_APP_DELAY_OVERRIDES = "app_delay_overrides";
+
+    /** Clamps a scroll allowance to the persisted range. */
+    public static int clampScrollAllowance(int minutes) {
+        return Math.max(MIN_SCROLL_ALLOWANCE_MINUTES, Math.min(MAX_SCROLL_ALLOWANCE_MINUTES, minutes));
+    }
+
+    /** Clamps a scroll window to the persisted range. */
+    public static int clampScrollWindow(int minutes) {
+        return Math.max(MIN_SCROLL_WINDOW_MINUTES, Math.min(MAX_SCROLL_WINDOW_MINUTES, minutes));
+    }
+
     // ── Accessor ─────────────────────────────────────────────────────────────
 
     /**
@@ -507,15 +548,21 @@ public final class BreakPrefs {
     /**
      * Effective overlay countdown for one app.
      *
-     * Resolution: active mode setting_override → per-app delay_secs → global base.
-     * The active mode is the OUTERMOST layer by design: while a mode is on it
-     * "takes over", so a mode that pins delay_time_seconds overrides even a
-     * per-app override the user set in AppDetail. Base settings are only editable
-     * in Default mode anyway (see {@link #isBaseSettingsEditable}), so a per-app
-     * value can never have been set while the mode was active.
+     * Resolution: active mode's per-app delay (app_delay_overrides) → active
+     * mode's mode-wide delay_time_seconds → per-app delay_secs → global base.
+     *
+     * The active mode stays the OUTERMOST layer, but within it a per-app value
+     * (what AppDetail saves) beats the mode-wide one. Previously AppDetail wrote
+     * the mode-wide value, so saving app B's delay silently replaced app A's.
      */
     public static int getEffectiveDelaySecs(Context context, String packageName) {
-        // 1. Active mode's setting_overrides win outright.
+        // 0. Active mode's per-app delay — the value AppDetail saved for this app.
+        Integer modeAppDelay = getModeAppDelayOverride(context, packageName);
+        if (modeAppDelay != null) {
+            return clampDelaySecs(modeAppDelay);
+        }
+
+        // 1. Active mode's mode-wide setting_overrides.
         Integer modeOverride = getModeSettingOverrideInt(context, KEY_DELAY_TIME_SECONDS);
         if (modeOverride != null) {
             return clampDelaySecs(modeOverride);
@@ -537,6 +584,36 @@ public final class BreakPrefs {
 
         // 3. Global base pref.
         return getGlobalDelaySecs(context);
+    }
+
+    /**
+     * Effective intercept-overlay message for an app.
+     *
+     * Precedence (most specific wins): active-mode custom message →
+     * per-app intercept message → global delay_message → built-in fallback.
+     */
+    public static String getEffectiveMessage(Context context, String packageName) {
+        // 1. Active mode custom message wins.
+        String modeMsg = getModeSettingOverrideString(context, KEY_DELAY_MESSAGE);
+        if (modeMsg != null) {
+            return modeMsg;
+        }
+
+        // 2. Per-app message.
+        JSONObject perApp = getAppInterceptSettings(context, packageName);
+        String perAppMsg = perApp.optString("message", "");
+        if (perAppMsg != null && !perAppMsg.trim().isEmpty()) {
+            return perAppMsg;
+        }
+
+        // 3. Global delay_message.
+        String global = get(context).getString(KEY_DELAY_MESSAGE, "");
+        if (global != null && !global.trim().isEmpty()) {
+            return global;
+        }
+
+        // 4. Built-in fallback.
+        return "Is this intentional?";
     }
 
     /**
@@ -646,6 +723,37 @@ public final class BreakPrefs {
     }
 
     /**
+     * Returns the active mode's per-app forced-pause override for one package,
+     * or null when no mode is active or the mode has no entry for it.
+     * Logging: [POLICY]
+     */
+    public static Integer getModeAppDelayOverride(Context context, String packageName) {
+        SharedPreferences prefs = get(context);
+        String activeMode = prefs.getString(KEY_ACTIVE_MODE, "");
+        if (activeMode == null || activeMode.isEmpty() || packageName == null) {
+            return null;
+        }
+        try {
+            JSONObject modes = new JSONObject(prefs.getString(KEY_MODES, "{}"));
+            JSONObject mode = modes.optJSONObject(activeMode);
+            if (mode == null) {
+                return null;
+            }
+            JSONObject perApp = mode.optJSONObject(MODE_APP_DELAY_OVERRIDES);
+            if (perApp == null || !perApp.has(packageName)) {
+                return null;
+            }
+            int value = perApp.getInt(packageName);
+            Log.d(TAG, "[POLICY] mode app delay override pkg=" + packageName
+                    + " → " + value + "s (from mode '" + activeMode + "')");
+            return value;
+        } catch (JSONException e) {
+            Log.w(TAG, "[POLICY] Error reading mode app delay override: " + e.getMessage());
+            return null;
+        }
+    }
+
+    /**
      * Returns the effective value of a global setting, considering mode overrides.
      * Resolution: active mode setting_overrides → base SharedPreferences →
      * defaultValue.
@@ -740,6 +848,37 @@ public final class BreakPrefs {
     }
 
     /**
+     * Whether mode notifications (start/end + persistent) are globally enabled.
+     * Defaults to true so users are informed when a mode auto-switches.
+     */
+    public static boolean isModeNotifsEnabled(Context context) {
+        return get(context).getBoolean(KEY_MODE_NOTIFS_ENABLED, true);
+    }
+
+    /** Sets the global mode-notifications toggle. */
+    public static void setModeNotifsEnabled(Context context, boolean enabled) {
+        get(context).edit().putBoolean(KEY_MODE_NOTIFS_ENABLED, enabled).apply();
+    }
+
+    /**
+     * Whether the given mode opts into an ongoing "active" notification via its
+     * setting_overrides.persistent_notification flag. Defaults to false.
+     */
+    public static boolean isModePersistentNotification(Context context, String modeId) {
+        try {
+            JSONObject modes = getModes(context);
+            if (!modes.has(modeId)) return false;
+            JSONObject mode = modes.getJSONObject(modeId);
+            if (!mode.has("setting_overrides") || mode.isNull("setting_overrides")) return false;
+            JSONObject settings = mode.getJSONObject("setting_overrides");
+            return settings.optBoolean(MODE_PERSISTENT_NOTIFICATION, false);
+        } catch (JSONException e) {
+            Log.w(TAG, "[MODE] isModePersistentNotification error: " + e.getMessage());
+            return false;
+        }
+    }
+
+    /**
      * Returns the feature override value from a specific mode for a specific
      * app+feature.
      * Returns null if the mode doesn't override this feature (caller should fall
@@ -772,6 +911,64 @@ public final class BreakPrefs {
      */
     public static String getActiveMode(Context context) {
         return get(context).getString(KEY_ACTIVE_MODE, "");
+    }
+
+    /**
+     * Returns the active mode's setting_overrides JSONObject, or null when no mode
+     * is active or the active mode declares no overrides.
+     */
+    private static JSONObject getActiveModeSettingOverrides(Context context) {
+        String activeMode = getActiveMode(context);
+        if (activeMode == null || activeMode.isEmpty())
+            return null;
+        try {
+            JSONObject modes = getModes(context);
+            if (!modes.has(activeMode))
+                return null;
+            JSONObject mode = modes.getJSONObject(activeMode);
+            if (!mode.has("setting_overrides") || mode.isNull("setting_overrides"))
+                return null;
+            return mode.getJSONObject("setting_overrides");
+        } catch (JSONException e) {
+            Log.w(TAG, "[MODE] Error reading active mode setting_overrides: " + e.getMessage());
+            return null;
+        }
+    }
+
+    // NOTE: a private duplicate of getModeSettingOverrideInt(Context, String) used
+    // to live here and broke compilation; callers now use the public version
+    // above, which has identical semantics (null = no override) plus logging.
+
+    /**
+     * Active mode's String override for {@code key}, or null when absent/blank.
+     */
+    private static String getModeSettingOverrideString(Context context, String key) {
+        JSONObject overrides = getActiveModeSettingOverrides(context);
+        if (overrides == null || !overrides.has(key))
+            return null;
+        String value = overrides.optString(key, "");
+        return (value != null && !value.trim().isEmpty()) ? value : null;
+    }
+
+    /**
+     * True when the active mode requests a repeating intervention overlay
+     * (setting_overrides.recurring_overlay). Default false.
+     */
+    public static boolean isRecurringOverlayEnabled(Context context) {
+        JSONObject overrides = getActiveModeSettingOverrides(context);
+        return overrides != null && overrides.optBoolean(KEY_RECURRING_OVERLAY, false);
+    }
+
+    /**
+     * Gap (seconds) between recurring overlay re-shows for the active mode.
+     * Clamped to [1, 300]; falls back to {@link #DEFAULT_OVERLAY_INTERVAL_SECONDS}.
+     */
+    public static int getRecurringOverlayIntervalSecs(Context context) {
+        JSONObject overrides = getActiveModeSettingOverrides(context);
+        int value = overrides != null
+                ? overrides.optInt(KEY_OVERLAY_INTERVAL_SECONDS, DEFAULT_OVERLAY_INTERVAL_SECONDS)
+                : DEFAULT_OVERLAY_INTERVAL_SECONDS;
+        return Math.max(1, Math.min(300, value));
     }
 
     // ── Migration ────────────────────────────────────────────────────────────
@@ -844,7 +1041,7 @@ public final class BreakPrefs {
      * the baseline per-app policies so users configure everything through modes.
      */
     // Version key — bump this to force re-creation of default modes on next launch
-    private static final int DEFAULT_MODES_VERSION = 2;
+    private static final int DEFAULT_MODES_VERSION = 3;
     private static final String KEY_DEFAULT_MODES_VERSION = "default_modes_version";
 
     public static void createDefaultModesIfNeeded(Context context) {
@@ -944,7 +1141,10 @@ public final class BreakPrefs {
             bedPolicies.put("com.zhiliaoapp.musically", bedTikTok);
             bedtime.put("policy_overrides", bedPolicies);
             JSONObject bedSettings = new JSONObject();
-            bedSettings.put("delay_time_seconds", 20);
+            bedSettings.put("delay_time_seconds", 15);
+            bedSettings.put("delay_message", "It's bedtime. Put the phone down.");
+            bedSettings.put(KEY_RECURRING_OVERLAY, true);
+            bedSettings.put(KEY_OVERLAY_INTERVAL_SECONDS, DEFAULT_OVERLAY_INTERVAL_SECONDS);
             bedtime.put("setting_overrides", bedSettings);
             JSONObject schedule = new JSONObject();
             schedule.put("start_time", "22:00");
@@ -956,6 +1156,32 @@ public final class BreakPrefs {
                 bedtime.remove("schedule");
             }
             modes.put("bedtime", bedtime);
+
+            // Testing: a throwaway mode for verifying the schedule timers yourself.
+            // Ships with a near-future schedule (starts ~2 min from now, ends ~2 min
+            // later) so you can watch it auto-switch ON and auto-switch back to
+            // default. Re-arm a fresh window anytime via the editor's "Quick test"
+            // button. Short 5s delay + persistent notification make the timers
+            // obvious while testing.
+            JSONObject testing = new JSONObject();
+            testing.put("name", "Testing");
+            testing.put("icon", "focus");
+            testing.put("color", "#2196F3");
+            JSONObject testPolicies = new JSONObject();
+            JSONObject testIg = new JSONObject();
+            testIg.put(FEATURE_APP_OPEN_INTERCEPT, true);
+            testPolicies.put("com.instagram.android", testIg);
+            testing.put("policy_overrides", testPolicies);
+            JSONObject testSettings = new JSONObject();
+            testSettings.put("delay_time_seconds", 5);
+            testSettings.put(MODE_PERSISTENT_NOTIFICATION, true);
+            testing.put("setting_overrides", testSettings);
+            JSONObject testSchedule = new JSONObject();
+            testSchedule.put("start_time", hhmmFromNow(2));
+            testSchedule.put("end_time", hhmmFromNow(4));
+            testSchedule.put("days", new org.json.JSONArray(new int[] { 0, 1, 2, 3, 4, 5, 6 }));
+            testing.put("schedule", testSchedule);
+            modes.put("testing", testing);
 
             saveModes(context, modes);
 
@@ -969,6 +1195,18 @@ public final class BreakPrefs {
         } catch (JSONException e) {
             Log.e(TAG, "[MODE] Failed to create default modes: " + e.getMessage());
         }
+    }
+
+    /**
+     * Returns an "HH:mm" string for {@code minutes} from now (24h clock, wraps at
+     * midnight). Used to seed the Testing mode's near-future schedule.
+     */
+    public static String hhmmFromNow(int minutes) {
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.add(java.util.Calendar.MINUTE, minutes);
+        return String.format(java.util.Locale.US, "%02d:%02d",
+                cal.get(java.util.Calendar.HOUR_OF_DAY),
+                cal.get(java.util.Calendar.MINUTE));
     }
 
     // ── Sync helper ──────────────────────────────────────────────────────────
