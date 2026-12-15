@@ -28,6 +28,18 @@
   - Root cause: `registerScheduleAlarms` applied `if (endMillis <= startMillis) endMillis += 24h` after `getNextAlarmTime()` already returned the next future time. When START fired and re-registered, START→tomorrow 22:00, END→tomorrow 07:00, then the adjustment pushed END to the *day after* — so the END alarm never fired the next morning. Compounded by `SettingsModule.saveModes` never re-registering alarms (schedule edits only applied after reboot).
   - Fix applied: removed the overnight adjustment (register START/END as independent next-future occurrences); `saveModes` now calls `ModeManager.reregisterAllAlarms`. Added a `Testing` mode + editor "Quick test" button to arm a near-future window for verifying the switch-on/switch-back cycle. Added disableable mode notifications (global `mode_notifs_enabled` toggle + per-mode persistent "active" badge).
 
+- [x] **B21: YouTube "Time is up!" overlay flickered away ~100 ms after showing** ✅ 2026-12-15
+  - Files: `ReelsInterventionService.java`, `shortform/detection/YouTubeShortsRules.java`; tests in `YouTubeShortsRulesTest.exitVerdict_*`
+  - Symptom: with the scroll budget exhausted, every Shorts swipe showed the overlay and removed it within ~100 ms (4 show/dismiss cycles in one device run) — the budget never actually stopped the user.
+  - Root cause: the overlay becomes the active window. The TYPE_VIEW_SCROLLED slow path read `getRootInActiveWindow()` (= com.Break), found no Shorts player, called `resetReelsState()`, which dismissed the overlay. B19 had guarded only the STATE_CHANGED path.
+  - Fix: new pure rule `YouTubeShortsRules.canTrustExitVerdict(activeRootPkg)` (true only for a YouTube root), used by both the STATE_CHANGED and scroll paths. Logcat: `[YT_SHORTS] SCROLL while in Shorts but active root pkg=... keeping state`.
+
+- [x] **B22: App crashed on first launch after install/update; Android then disabled accessibility** ✅ 2026-12-15
+  - Files: `android/app/src/main/AndroidManifest.xml`
+  - Symptom: `ClassNotFoundException: com.Break.lock.UninstallExpiryReceiver` on first launch after an install. Android turns off a crashed app's accessibility service, so all Reels/Shorts blocking silently stopped.
+  - Root cause: commit `bea60ea` deleted the class but left its `<receiver>` (BOOT_COMPLETED) in the manifest. Android 15+ delivers BOOT_COMPLETED when an app leaves the stopped state, and on every reboot.
+  - Fix: removed the dead receiver entry. All other manifest components were audited and have classes.
+
 - [x] **B20: Reels "Lock In" popup appeared on top of the launch intercept** ✅ 2026-12-14
   - Files: `ReelsInterventionService.java`, `shortform/AppEventRouter.java`, `monitor/LaunchInterceptor.java`
   - Symptom: opening Instagram showed the Lock In button over the launch intercept overlay.
@@ -411,6 +423,8 @@ Sync mechanism: SharedPreferences.OnSharedPreferenceChangeListener + UPDATE_BLOC
 | B8 | Release builds use debug keystore — permanent key lock-in | build.gradle | 106 | [ ] TODO |
 | B16 | UI edits "don't save" — AppDetail saved to Default mode while no mode was active (load/enforcement read base policies); per-app delay overwrote the mode-wide delay for every app; scroll budget persisted with 1–30 / 15–120 clamps the UI exceeds | shared/activeModeSettings.js + prefs/BreakPrefs.java + bridge/SettingsModule.java + bridge/VPNModule.java | — | [x] FIXED 2026-12-14 (not yet verified on device) |
 | B19 | YouTube Shorts never detected while scrolling — framework-class "overlay" guards rejected YouTube's real DecorView root + tab-switch events; `reel_time_bar` (on every screen) was a Shorts signal | ReelsInterventionService.java + shortform/detection/YouTubeDetector.java + YouTubeShortsRules.java + YouTubeViewIds.java | — | [x] FIXED 2026-12-14 (verified on Pixel 9 Pro XL, YouTube 21.47) |
+| B21 | YouTube "Time is up!" overlay dismissed ~100 ms after showing — scroll slow path read our own overlay as the active root and reset Shorts state | ReelsInterventionService.java + YouTubeShortsRules.java | — | [x] FIXED 2026-12-15 |
+| B22 | Crash on first launch after install/reboot (dead `UninstallExpiryReceiver` in manifest) → Android disabled the accessibility service | AndroidManifest.xml | — | [x] FIXED 2026-12-15 |
 | B17 | YouTube Shorts toggle had no effect — stale committed `assets/index.android.bundle` ran old save JS whenever Metro was unreachable; active Default mode kept `reels_detection=false` | android/app/src/main/assets/ + .gitignore + tests/static/test_085 | — | [x] FIXED 2026-12-14 (re-toggle on device to confirm) |
 
 ### 🟡 High

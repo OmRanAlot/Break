@@ -149,6 +149,27 @@ public class YouTubeShortsRulesTest {
                 single(YT + "reel_recycler", 0, 149, 1008, 2082, true, true), 0, 0).inShorts);
     }
 
+    // ── B21: exit verdict trust (overlay flicker) ────────────────────────────
+    // When our "Time is up!" overlay is showing, it becomes the active window.
+    // A Shorts swipe then reads that overlay instead of YouTube, finds no player,
+    // and used to reset state + dismiss the overlay ~100 ms after showing it.
+
+    @Test
+    public void exitVerdict_isTrusted_whenActiveRootIsYouTube() {
+        assertTrue(YouTubeShortsRules.canTrustExitVerdict("com.google.android.youtube"));
+    }
+
+    @Test
+    public void exitVerdict_isNotTrusted_whenOurOverlayIsActiveRoot() {
+        assertFalse(YouTubeShortsRules.canTrustExitVerdict("com.Break"));
+    }
+
+    @Test
+    public void exitVerdict_isNotTrusted_whenActiveRootIsUnknownOrSystem() {
+        assertFalse(YouTubeShortsRules.canTrustExitVerdict(null));
+        assertFalse(YouTubeShortsRules.canTrustExitVerdict("com.android.systemui"));
+    }
+
     /** Lookup that returns one node for {@code id} and nothing for other IDs. */
     private static YouTubeShortsRules.NodeLookup single(String id, int l, int t, int r, int b,
                                                          boolean visible, boolean activeWindow) {

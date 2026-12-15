@@ -42,6 +42,9 @@ public final class YouTubeShortsRules {
     /** Tier label reported in {@link ShortFormDetector.DetectResult#tier} on a match. */
     public static final String TIER_PLAYER = "TIER1";
 
+    /** YouTube's package name -- the only active root whose "not Shorts" verdict counts. */
+    public static final String YOUTUBE_PACKAGE = "com.google.android.youtube";
+
     /**
      * Immutable snapshot of the parts of an accessibility node the rules need.
      * Bounds are screen coordinates, like {@code getBoundsInScreen()}.
@@ -128,6 +131,27 @@ public final class YouTubeShortsRules {
         return new Decision(false, null, lastRejection != null
                 ? "player container rejected: " + lastRejection
                 : "no Shorts player container ID present");
+    }
+
+    /**
+     * [B21] Whether a "not in Shorts" verdict may be used to LEAVE Shorts.
+     *
+     * The detectors read {@code getRootInActiveWindow()}. While our own
+     * intervention overlay ("Time is up!") is showing, that root is com.Break,
+     * not YouTube -- so the tree has no Shorts player and every check says
+     * "not Shorts". Acting on that reset state and dismissed the overlay about
+     * 100 ms after it appeared (seen on device 2026-12-15, 4 show/dismiss cycles).
+     *
+     * A negative verdict is only meaningful when YouTube itself is the active
+     * root. Real exits (Home button, app switch) are still caught: the package
+     * change handler and the heartbeat reset state when YouTube leaves the
+     * foreground.
+     *
+     * @param activeRootPkg package of the active window root; null when unavailable
+     * @return true only when the active root is YouTube
+     */
+    public static boolean canTrustExitVerdict(CharSequence activeRootPkg) {
+        return activeRootPkg != null && YOUTUBE_PACKAGE.contentEquals(activeRootPkg);
     }
 
     /**
