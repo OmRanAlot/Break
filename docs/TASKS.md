@@ -28,6 +28,12 @@
   - Root cause: `registerScheduleAlarms` applied `if (endMillis <= startMillis) endMillis += 24h` after `getNextAlarmTime()` already returned the next future time. When START fired and re-registered, START→tomorrow 22:00, END→tomorrow 07:00, then the adjustment pushed END to the *day after* — so the END alarm never fired the next morning. Compounded by `SettingsModule.saveModes` never re-registering alarms (schedule edits only applied after reboot).
   - Fix applied: removed the overnight adjustment (register START/END as independent next-future occurrences); `saveModes` now calls `ModeManager.reregisterAllAlarms`. Added a `Testing` mode + editor "Quick test" button to arm a near-future window for verifying the switch-on/switch-back cycle. Added disableable mode notifications (global `mode_notifs_enabled` toggle + per-mode persistent "active" badge).
 
+- [x] **B20: Reels "Lock In" popup appeared on top of the launch intercept** ✅ 2026-12-14
+  - Files: `ReelsInterventionService.java`, `shortform/AppEventRouter.java`, `monitor/LaunchInterceptor.java`
+  - Symptom: opening Instagram showed the Lock In button over the launch intercept overlay.
+  - Root cause: Instagram auto-scrolls Home on open; that scroll tripped the Reels trigger while the intercept was still up.
+  - Fix: `triggerIntervention()` returns early when `eventRouter.isLaunchInterceptShowing()` (new `LaunchInterceptor.isShowing()`). Logcat tag `[LOCKIN_SUPPRESSED]`. Not yet verified on device.
+
 - [x] **B19: YouTube Shorts detection never stuck — no budget, no intervention** ✅ 2026-12-14
   - Files: `shortform/detection/YouTubeDetector.java`, `shortform/detection/YouTubeShortsRules.java` (new, pure Java), `shortform/platform/youtube/YouTubeViewIds.java`, `shortform/FullScreenCheck.java`, `ReelsInterventionService.java`; tests `src/test/java/com/breqk/shortform/detection/YouTubeShortsRulesTest.java` + fixtures `src/test/resources/fixtures/youtube/*.xml`
   - Symptom: with Shorts Detection on (and the B17 stale-bundle fix in place), scrolling YouTube Shorts never accumulated budget or showed the intervention. Instagram Reels worked.

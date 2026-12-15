@@ -1142,6 +1142,12 @@ public class ReelsInterventionService extends AccessibilityService {
      * @param pkg PKG_INSTAGRAM or PKG_YOUTUBE — used for logging context
      */
     private void triggerIntervention(final String pkg) {
+        // B20: opening Instagram auto-scrolls Home, which can trip the scroll
+        // trigger while the launch intercept is up. Never show Lock In over it.
+        if (eventRouter != null && eventRouter.isLaunchInterceptShowing()) {
+            Log.d(TAG, "[LOCKIN_SUPPRESSED] launch intercept showing — skipping Lock In for " + pkg);
+            return;
+        }
         if (interventionOverlay != null) {
             interventionOverlay.show(pkg, () -> {
                 resetReelsState();
