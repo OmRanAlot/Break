@@ -878,8 +878,8 @@ public class VPNModule extends ReactContextBaseJavaModule {
      * SET_SCROLL_BUDGET intent to BreakVpnService to update its running monitor
      * instance.
      *
-     * @param allowanceMinutes Minutes of scroll allowed per window (1–30)
-     * @param windowMinutes    Window duration in minutes (15–120)
+     * @param allowanceMinutes Minutes of scroll allowed per window (0–30)
+     * @param windowMinutes    Window duration in minutes (15–240)
      */
     @ReactMethod
     public void setScrollBudget(int allowanceMinutes, int windowMinutes, Promise promise) {
@@ -891,10 +891,14 @@ public class VPNModule extends ReactContextBaseJavaModule {
             Log.d(TAG, "[setScrollBudget] allowance=" + allowanceMinutes + "min window=" + windowMinutes + "min");
 
             // Persist so AppUsageMonitor.loadScrollBudgetFromPrefs() picks up on restart
+            // Same bounds as SettingsModule.saveScrollBudget. The old Math.max(1, …)
+            // turned a 0m allowance into 1m on disk, so it reverted on reload.
+            allowanceMinutes = BreakPrefs.clampScrollAllowance(allowanceMinutes);
+            windowMinutes = BreakPrefs.clampScrollWindow(windowMinutes);
             SharedPreferences prefs = BreakPrefs.get(reactContext);
             prefs.edit()
-                    .putInt(BreakPrefs.KEY_SCROLL_ALLOWANCE_MINUTES, Math.max(1, allowanceMinutes))
-                    .putInt(BreakPrefs.KEY_SCROLL_WINDOW_MINUTES, Math.max(15, windowMinutes))
+                    .putInt(BreakPrefs.KEY_SCROLL_ALLOWANCE_MINUTES, allowanceMinutes)
+                    .putInt(BreakPrefs.KEY_SCROLL_WINDOW_MINUTES, windowMinutes)
                     .apply();
 
             // Immediately reconcile exhaustion state so the UI reflects the new cap

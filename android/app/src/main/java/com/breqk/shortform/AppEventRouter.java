@@ -84,6 +84,11 @@ public class AppEventRouter {
         }
     }
 
+    /** True while the launch intercept overlay is visible (see LaunchInterceptor#isShowing). */
+    public boolean isLaunchInterceptShowing() {
+        return launchInterceptor.isShowing();
+    }
+
     /** Cleans up both subsystems. Call from the service's onInterrupt() / onDestroy(). */
     public void onDestroy() {
         launchInterceptor.onDestroy();

@@ -334,6 +334,33 @@ public final class BreakPrefs {
     public static final int DEFAULT_HOME_FEED_POST_LIMIT = 30;
     public static final int DEFAULT_SCROLL_WINDOW_MINUTES = 60;
 
+    // ── Scroll budget persistence bounds ─────────────────────────────────────
+    // Must cover every value the Customize steppers can produce (allowance 0–15,
+    // window 45–240). Previously the persist path clamped to 1–30 / 15–120, so a
+    // 0m allowance or a >120m window silently snapped back on the next reload.
+    public static final int MIN_SCROLL_ALLOWANCE_MINUTES = 0;
+    public static final int MAX_SCROLL_ALLOWANCE_MINUTES = 30;
+    public static final int MIN_SCROLL_WINDOW_MINUTES = 15;
+    public static final int MAX_SCROLL_WINDOW_MINUTES = 240;
+
+    /**
+     * Mode JSON key holding per-app forced-pause durations:
+     * {@code {"app_delay_overrides": {"com.instagram.android": 30, ...}}}.
+     * Written by AppDetail (via activeModeSettings.js) so each app keeps its own
+     * delay inside a mode instead of every app sharing one mode-wide value.
+     */
+    public static final String MODE_APP_DELAY_OVERRIDES = "app_delay_overrides";
+
+    /** Clamps a scroll allowance to the persisted range. */
+    public static int clampScrollAllowance(int minutes) {
+        return Math.max(MIN_SCROLL_ALLOWANCE_MINUTES, Math.min(MAX_SCROLL_ALLOWANCE_MINUTES, minutes));
+    }
+
+    /** Clamps a scroll window to the persisted range. */
+    public static int clampScrollWindow(int minutes) {
+        return Math.max(MIN_SCROLL_WINDOW_MINUTES, Math.min(MAX_SCROLL_WINDOW_MINUTES, minutes));
+    }
+
     // ── Accessor ─────────────────────────────────────────────────────────────
 
     /**
@@ -521,15 +548,21 @@ public final class BreakPrefs {
     /**
      * Effective overlay countdown for one app.
      *
-     * Resolution: active mode setting_override → per-app delay_secs → global base.
-     * The active mode is the OUTERMOST layer by design: while a mode is on it
-     * "takes over", so a mode that pins delay_time_seconds overrides even a
-     * per-app override the user set in AppDetail. Base settings are only editable
-     * in Default mode anyway (see {@link #isBaseSettingsEditable}), so a per-app
-     * value can never have been set while the mode was active.
+     * Resolution: active mode's per-app delay (app_delay_overrides) → active
+     * mode's mode-wide delay_time_seconds → per-app delay_secs → global base.
+     *
+     * The active mode stays the OUTERMOST layer, but within it a per-app value
+     * (what AppDetail saves) beats the mode-wide one. Previously AppDetail wrote
+     * the mode-wide value, so saving app B's delay silently replaced app A's.
      */
     public static int getEffectiveDelaySecs(Context context, String packageName) {
-        // 1. Active mode's setting_overrides win outright.
+        // 0. Active mode's per-app delay — the value AppDetail saved for this app.
+        Integer modeAppDelay = getModeAppDelayOverride(context, packageName);
+        if (modeAppDelay != null) {
+            return clampDelaySecs(modeAppDelay);
+        }
+
+        // 1. Active mode's mode-wide setting_overrides.
         Integer modeOverride = getModeSettingOverrideInt(context, KEY_DELAY_TIME_SECONDS);
         if (modeOverride != null) {
             return clampDelaySecs(modeOverride);
@@ -685,6 +718,37 @@ public final class BreakPrefs {
             return value;
         } catch (JSONException e) {
             Log.w(TAG, "[POLICY] Error reading mode setting override: " + e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Returns the active mode's per-app forced-pause override for one package,
+     * or null when no mode is active or the mode has no entry for it.
+     * Logging: [POLICY]
+     */
+    public static Integer getModeAppDelayOverride(Context context, String packageName) {
+        SharedPreferences prefs = get(context);
+        String activeMode = prefs.getString(KEY_ACTIVE_MODE, "");
+        if (activeMode == null || activeMode.isEmpty() || packageName == null) {
+            return null;
+        }
+        try {
+            JSONObject modes = new JSONObject(prefs.getString(KEY_MODES, "{}"));
+            JSONObject mode = modes.optJSONObject(activeMode);
+            if (mode == null) {
+                return null;
+            }
+            JSONObject perApp = mode.optJSONObject(MODE_APP_DELAY_OVERRIDES);
+            if (perApp == null || !perApp.has(packageName)) {
+                return null;
+            }
+            int value = perApp.getInt(packageName);
+            Log.d(TAG, "[POLICY] mode app delay override pkg=" + packageName
+                    + " → " + value + "s (from mode '" + activeMode + "')");
+            return value;
+        } catch (JSONException e) {
+            Log.w(TAG, "[POLICY] Error reading mode app delay override: " + e.getMessage());
             return null;
         }
     }
@@ -871,20 +935,9 @@ public final class BreakPrefs {
         }
     }
 
-    /**
-     * Active mode's int override for {@code key}, or null when absent. Lets callers
-     * distinguish "no override" from a real value (unlike {@link #getEffectiveSettingInt}).
-     */
-    private static Integer getModeSettingOverrideInt(Context context, String key) {
-        JSONObject overrides = getActiveModeSettingOverrides(context);
-        if (overrides == null || !overrides.has(key))
-            return null;
-        try {
-            return overrides.getInt(key);
-        } catch (JSONException e) {
-            return null;
-        }
-    }
+    // NOTE: a private duplicate of getModeSettingOverrideInt(Context, String) used
+    // to live here and broke compilation; callers now use the public version
+    // above, which has identical semantics (null = no override) plus logging.
 
     /**
      * Active mode's String override for {@code key}, or null when absent/blank.

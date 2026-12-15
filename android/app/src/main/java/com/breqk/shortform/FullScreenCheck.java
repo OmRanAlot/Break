@@ -41,6 +41,25 @@ public final class FullScreenCheck {
     private FullScreenCheck() {}
 
     /**
+     * Pure bounds check (signals 2-4 of {@link #isFullScreen}) with no Android
+     * dependencies, so JVM unit tests can feed it bounds parsed from
+     * {@code uiautomator dump} fixtures.
+     *
+     * @return true when the rectangle covers >= MIN_WIDTH_RATIO of the screen width,
+     *         >= MIN_HEIGHT_RATIO of the screen height, and starts within
+     *         MAX_TOP_OFFSET_PX of the top. False for a non-positive screen size.
+     */
+    public static boolean isFullScreenBounds(int left, int top, int right, int bottom,
+                                             int screenW, int screenH) {
+        if (screenW <= 0 || screenH <= 0) return false;
+        float wRatio = (float) (right - left) / screenW;
+        float hRatio = (float) (bottom - top) / screenH;
+        return wRatio >= MIN_WIDTH_RATIO
+                && hRatio >= MIN_HEIGHT_RATIO
+                && top <= MAX_TOP_OFFSET_PX;
+    }
+
+    /**
      * Returns true if {@code node} belongs to the active, foreground TYPE_APPLICATION window.
      *
      * YouTube keeps a resident "background Shorts player" alive as a floating overlay window
@@ -53,7 +72,7 @@ public final class FullScreenCheck {
      *   - type != TYPE_APPLICATION (e.g. overlay, system, accessibility)
      *   - isActive()=false (background/not-currently-interacted window)
      *
-     * Called after isFullScreen() in YouTubeDetector Tier 1 and Tier 2 only.
+     * Called by YouTubeDetector (for each visible Shorts player candidate).
      * Not applied to Instagram (different false-positive profile).
      *
      * Requires FLAG_RETRIEVE_INTERACTIVE_WINDOWS in AccessibilityServiceInfo (already set).
@@ -131,9 +150,8 @@ public final class FullScreenCheck {
         float wRatio = (float) bounds.width()  / screenW;
         float hRatio = (float) bounds.height() / screenH;
 
-        boolean fullScreen = wRatio  >= MIN_WIDTH_RATIO
-                          && hRatio  >= MIN_HEIGHT_RATIO
-                          && bounds.top <= MAX_TOP_OFFSET_PX;
+        boolean fullScreen = isFullScreenBounds(
+                bounds.left, bounds.top, bounds.right, bounds.bottom, screenW, screenH);
 
         Log.d(tag, "[FULLSCREEN_CHECK]"
                 + " visible=true"
