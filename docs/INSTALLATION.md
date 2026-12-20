@@ -1,86 +1,46 @@
-# Installation Guide for Bare React Native Project
+# Installation
 
-This guide is specifically for setting up the Break app in a **bare React Native project** (not Expo).
+This guide covers building Break for Android, installing it on your phone, and removing it. Break has no app store release, so you build it from source.
 
-## Prerequisites
+> Break is Android-only. The `ios/` folder exists from the React Native template, but the monitoring and blocking features are not implemented for iOS.
 
-- **Node.js** >= 18
-- **React Native CLI** installed globally
-- **Android Studio** (for Android development)
-- **Xcode** (for iOS development - macOS only)
-- **Java Development Kit (JDK)** 11 or newer
+## What you need
 
-## Setup Steps
+- A computer (Windows, macOS, or Linux)
+- Node.js 18 or newer
+- Android Studio with an Android SDK (for the build tools and an emulator, if you want one)
+- A JDK compatible with the Android Gradle Plugin in this project (Android Studio's bundled JDK works)
+- An Android phone with **Developer options** and **USB debugging** turned on
 
-### 1. Install Dependencies
+## 1. Build and install from source
 
 ```bash
-# Install all npm dependencies
 npm install
-
-# Install the slider component specifically
-npm install @react-native-community/slider
+npm start            # terminal 1: keep this running
+npm run android      # terminal 2: builds and installs on the connected phone or emulator
 ```
 
-### 2. Android Setup
+For a release build you can install on your phone without a computer connected:
 
-#### Install Android Dependencies
 ```bash
-# Navigate to Android directory
 cd android
-
-# Clean and build (if needed)
-./gradlew clean
-./gradlew build
-
-# Return to root
-cd ..
+./gradlew assembleRelease
 ```
 
-#### Run on Android
-```bash
-# Start Metro bundler
-npm start
+The APK is written to `android/app/build/outputs/apk/release/`.
 
-# In another terminal, run Android
-npm run android
-```
+## 2. Install the APK on a phone
 
-### 3. iOS Setup (macOS only)
-
-#### Install CocoaPods Dependencies
-```bash
-# Navigate to iOS directory
-cd ios
-
-# Install CocoaPods if not already installed
-sudo gem install cocoapods
-
-# Install pod dependencies
-pod install
-
-# Return to root
-cd ..
-```
-
-#### Run on iOS
-```bash
-# Start Metro bundler
-npm start
-
-# In another terminal, run iOS
-npm run ios
-```
-
-## Installing an APK on a phone
-
-1. Install it from a computer with `adb install app-release.apk`, or open the file on the phone.
-2. Open Break and follow the setup. It asks for accessibility, usage access and display over other apps.
+1. Copy `app-release.apk` to the phone and open it, or install it from the computer with `adb install app-release.apk`.
+2. Open Break and follow the setup screens. It asks for:
+   - **Usage Access**
+   - **Accessibility**
+   - **Display over other apps**
 3. **If Android says the accessibility setting is restricted:** this happens on Android 13 and newer for apps installed from a file. Open Android Settings → Apps → Break → ⋮ → **Allow restricted settings**, then try again. The menu item appears only after Android has refused once.
 
-## Optional: let Break turn its accessibility service back on
+## 3. Optional: let Break turn its accessibility service back on
 
-Only needed for the automatic part of "Keep protection on". Without it, Break adds pauses and reminds you, but can't turn itself back on.
+Only needed for the automatic part of "Keep protection on" (see [FEATURES.md](FEATURES.md#keep-protection-on-optional)). Without it, Break adds pauses and reminds you, but can't turn itself back on.
 
 1. On the phone, turn on Developer options → USB debugging and connect it to the computer.
 2. Run:
@@ -109,136 +69,21 @@ adb shell pm revoke com.Break android.permission.WRITE_SECURE_SETTINGS
 
 Some phone brands build their own settings pages, so the settings-page pause may not appear on every phone.
 
-## Removing Break
+## 4. Removing Break
 
 1. If "Keep protection on" is on, turn it off first: Customize → Accessibility protection, then wait 5 minutes.
-2. If "Prevent deletion" is on, wait out its 60-second pause on the uninstall screen.
+2. If "Prevent deletion" is on, wait out its 60-second pause on the uninstall screen. If you set a deletion phrase, you'll also need to type it (see [PRIVACY.md](PRIVACY.md#optional-deletion-phrase)).
 3. Uninstall Break as usual. Its settings and permissions, including the one granted from a computer, go with it.
 
 If you are stuck, start the phone in safe mode and uninstall Break there, or run `adb uninstall com.Break`.
 
-## Project Structure
-
-```
-Break/
-├── App.tsx                 # Main app with navigation
-├── components/
-│   ├── Home/
-│   │   └── home.js        # Home tab with overview
-│   ├── Customize/
-│   │   └── customize.js   # Settings customization
-│   └── Progress/
-│       └── progress.js    # Progress tracking
-├── android/                # Native Android code
-├── ios/                    # Native iOS code
-└── package.json
-```
-
-## Key Features
-
-### Modern UI Design
-- **Three-tab navigation**: Home, Customize, Progress
-- **Emoji-based icons**: No external icon dependencies
-- **Consistent styling**: Modern color scheme and typography
-- **Responsive layout**: Works on different screen sizes
-
-### Components
-- **Home**: Daily overview, blocked apps, quick actions
-- **Customize**: App selection, delay settings, focus modes
-- **Progress**: Statistics, achievements, weekly graphs
-
 ## Troubleshooting
 
-### Common Issues
+| Problem | Try |
+|---------|-----|
+| Metro shows stale code | `npx react-native start --reset-cache` |
+| Android build fails | `cd android`, `./gradlew clean`, then `cd ..` and rebuild |
+| Strange dependency errors | Delete `node_modules`, then run `npm install` again |
+| `npm run android` can't find a device | Check `adb devices` shows your phone, and that USB debugging is allowed |
 
-#### Metro Bundler Issues
-```bash
-# Clear Metro cache
-npx react-native start --reset-cache
-```
-
-#### Android Build Issues
-```bash
-cd android
-./gradlew clean
-./gradlew build
-cd ..
-```
-
-#### iOS Build Issues
-```bash
-cd ios
-pod deintegrate
-pod install
-cd ..
-```
-
-#### Dependencies Issues
-```bash
-# Remove node_modules and reinstall
-rm -rf node_modules
-npm install
-```
-
-### Platform-Specific Notes
-
-#### Android
-- Ensure Android SDK is properly configured
-- Check that ANDROID_HOME environment variable is set
-- Verify that Android emulator or device is running
-
-#### iOS
-- Requires macOS and Xcode
-- Ensure CocoaPods is installed and up to date
-- Check that iOS Simulator or device is available
-
-## Development
-
-### Start Development Server
-```bash
-npm start
-```
-
-### Run on Device/Emulator
-```bash
-# Android
-npm run android
-
-# iOS
-npm run ios
-```
-
-### Build for Production
-```bash
-# Android
-cd android
-./gradlew assembleRelease
-cd ..
-
-# iOS
-# Use Xcode to archive and distribute
-```
-
-## Dependencies
-
-### Core Dependencies
-- `react-native`: 0.80.2
-- `react`: 19.1.0
-- `@react-navigation/*`: Navigation components
-- `@react-native-community/slider`: Customizable slider component
-
-### Development Dependencies
-- `typescript`: 5.0.4
-- `@types/react-native-vector-icons`: Type definitions
-- `eslint`, `prettier`: Code quality tools
-
-## Notes
-
-- This is a **bare React Native project**, not Expo
-- All icons are emoji-based for simplicity and compatibility
-- The slider component requires proper linking in native projects
-- TypeScript is configured but some type warnings may appear (non-blocking)
-
-## Support
-
-For issues specific to this project, check the main README.md file or contact the development team. 
+For developer setup and project layout, see [DEVELOPMENT.md](DEVELOPMENT.md).

@@ -1,97 +1,98 @@
 # Break
 
-**A digital-wellbeing app that helps make scrolling more intentional.** Break monitors selected app use, adds a pause before opening distracting apps, and can interrupt short-form video feeds. It combines a React Native interface with Android services for features that need to work outside the app.
+Break is a free Android app that puts a small pause between you and the apps that eat your time.
 
-> **Platform:** Android. The iOS directory is present in the React Native project, but the app's monitoring and intervention features are implemented for Android.
+## What this is and why I made it
 
-## What it does
+I made Break because I kept losing whole evenings to endless scrolling. I'd open an app "for one second" and look up an hour later. Willpower alone wasn't working, so I wanted something that adds a little friction at the exact moment I reach for the app.
 
-- **App open intercepts:** Choose apps to monitor and add a configurable pause when opening them.
-- **Short-form feed interventions:** Detects supported Reels, Shorts, and similar feeds, then presents an in-context intervention. Detection is implemented for Instagram, YouTube, TikTok, Facebook, and Snapchat; behavior depends on the current app UI and Android accessibility service.
-- **Modes and schedules:** Create modes with per-app overrides and schedules, then switch modes manually or let them activate on a schedule.
-- **Scroll budgets:** Set limits for supported feeds and track feed activity.
-- **Restricted-site reflection gate:** Block configured domains in Break's browser and require a saved reflection before continuing. Reflections remain in a private, on-device database.
-- **Usage overview:** View screen-time and app-usage information available from Android's usage statistics.
-- **Keep protection on (optional):** Makes it harder to switch off Break's accessibility access on impulse. See [below](#keep-protection-on-optional).
-- **Privacy and safety controls:** Configure optional settings and uninstall locks; the app does not require a VPN connection for monitoring.
+Break does three main things:
 
-## Technical overview
+- **Pauses before distracting apps open.** Pick the apps you want to slow down. Break shows a short countdown before you can use them.
+- **Stops endless scrolling on Reels and Shorts.** On Instagram Reels and YouTube Shorts, Break steps in once you've scrolled too far. You can still DM people and watch long-form videos. Only the infinite short-video scroll is blocked. Details are in [docs/FEATURES.md](docs/FEATURES.md#reels-and-shorts-only-the-infinite-scroll-is-blocked).
+- **Blocks certain websites until you pause.** You can choose sites to block in Break's built-in browser. Before you continue, it asks you to write a short reflection.
 
-- **Mobile UI:** React Native 0.80, React 19, TypeScript, and React Navigation 7.
-- **Android:** Native Java/Kotlin services and modules connected to React Native through the native-module bridge.
-- **Intervention system:** Android Accessibility Service observes supported app UI; dedicated detectors and filter handlers identify short-form surfaces, while native overlays handle interventions.
-- **Background monitoring:** A foreground service monitors app usage. Modes and schedules use Android's alarm and boot receiver APIs.
-- **Local data:** Preferences and mode configuration are stored on device; reflections use a Room database. Android app backup is disabled.
-- **Testing:** Jest tests cover JavaScript logic and app routing. Python static checks validate native/JS wiring, manifest declarations, and other project invariants.
+The full list of features is in [docs/FEATURES.md](docs/FEATURES.md).
 
-## Run locally
+Break is built for personal use. It's not trying to sell you anything, and it doesn't track you.
 
-### Requirements
+## How it works (and what it doesn't do)
 
-- Node.js 18 or newer
-- Android Studio with an Android SDK and emulator, or a USB-connected Android device
-- JDK compatible with the Android Gradle Plugin in this project
+**Everything happens on your phone.** Break has no account, no login, and no server. Nothing about your usage is uploaded anywhere.
 
-### Install and launch
+- **Your settings** (which apps to pause, your timers, your modes) are saved only on your phone.
+- **Your usage** is read from Android's own usage stats, on your phone, while the app runs.
+- **Feed detection** uses Android's accessibility service to recognize Reels and Shorts on your screen. What it sees is used right away to decide whether to step in. It is never saved or sent off the phone.
+- **Website reflections** are saved in a private database on your phone. Only the blocked site's domain is stored. The full web addresses you try to open are never saved.
+- **The built-in browser** connects to the websites you choose to open, just like any browser would. Break itself doesn't send anything to us.
+
+Break asks for a few Android permissions to do this job: Usage Access, Accessibility, and "display over other apps." Each one is explained in the app during setup. Break only uses them for the features described above. Full details are in [docs/PRIVACY.md](docs/PRIVACY.md).
+
+## How to install and use it
+
+### Install the app
+
+There's no app store version yet. You build and install it from source, which takes a computer and a phone with USB debugging on. The steps are in the next section.
+
+Once it's installed, open Break and follow the setup screens. It will ask for:
+
+- **Usage Access**, so it knows which apps you're using
+- **Accessibility**, so it can recognize Reels, Shorts and blocked websites
+- **Display over other apps**, so it can show the pause screen
+
+Then pick the apps you want to slow down and set your timers.
+
+If Android says Accessibility is "restricted," it's a normal Android 13+ safety step for apps installed outside the store. Open Android Settings → Apps → Break → ⋮ → **Allow restricted settings**, then try again. More install notes are in [docs/INSTALLATION.md](docs/INSTALLATION.md).
+
+### Optional: "Keep protection on"
+
+Reels and Shorts detection only works while Break's accessibility access is on, so turning it off is the easiest way around Break. "Keep protection on" makes that a bit harder:
+
+- Opening Break's accessibility settings shows a 60-second pause first.
+- Break tries to turn its accessibility access back on if it gets switched off.
+- If it can't, Break reminds you (about once a day).
+- While accessibility is off, Break pauses your apps more often.
+
+It adds friction, not a lock. You can always turn it off in Break after a 5-minute wait. It's off by default. The details, including the optional computer command, are in [docs/FEATURES.md](docs/FEATURES.md#keep-protection-on-optional) and [docs/INSTALLATION.md](docs/INSTALLATION.md#3-optional-let-break-turn-its-accessibility-service-back-on).
+
+### Build it yourself (for developers)
 
 ```bash
 npm install
-npm start
+npm start          # in one terminal
+npm run android    # in a second terminal, with a phone or emulator connected
 ```
 
-In a second terminal, launch the Android app:
+Setup, requirements, and tests are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
-```bash
-npm run android
-```
+## Documentation
 
-Some features need user-granted Android access, including Usage Access, Accessibility, and display-over-other-apps access. Follow the in-app setup flow on the device. Monitoring and feed detection should be validated on a real device with the target apps installed; emulator behavior may differ.
+| If you want to... | Read |
+|-------------------|------|
+| Install and remove the app | [docs/INSTALLATION.md](docs/INSTALLATION.md) |
+| Know everything Break does | [docs/FEATURES.md](docs/FEATURES.md) |
+| Know what data stays on your phone | [docs/PRIVACY.md](docs/PRIVACY.md) |
+| Understand the restricted-site reflection gate | [docs/REFLECTIONS.md](docs/REFLECTIONS.md) |
+| Understand how it's built | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| Set up for development | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) |
+| Debug with logs | [docs/LOGGING.md](docs/LOGGING.md) |
 
-See [docs/INSTALLATION.md](docs/INSTALLATION.md) for installing an APK, optional setup from a computer, and removing Break.
+## License, contributing, and credit
 
-## Keep protection on (optional)
+This is a public project with **no license**. That means you're free to look at it, fork it, change it, and share it. Here's what I ask:
 
-Reels, Shorts and website blocking need Break's accessibility service, so switching it off is the quickest way around them. This option is off by default. You can turn it on during setup or under Customize → Accessibility protection. It then does four things:
+- **Give credit.** If you make changes or share a version of Break, credit the original project and me (OmRanAlot) somewhere visible.
+- **Don't sell it.** Please don't use Break commercially or try to make money from it, whether directly or by repackaging it.
+- **Make it better.** If you change it and share your version, I'd love to hear about it.
 
-1. **Pauses the settings page.** Opening Break's page in Android's accessibility settings shows a 60-second pause, and asks for your deletion phrase if you set one. Going home always works.
-2. **Turns itself back on.** This needs a [one-time command from a computer](docs/INSTALLATION.md#optional-let-break-turn-its-accessibility-service-back-on). Break tries at most 3 times in 10 minutes and never changes other apps' services.
-3. **Reminds you**, at most once a day, if it can't turn itself back on.
-4. **Pauses your apps more often while accessibility is off:** on every open and at least every 5 minutes. Websites can't be blocked during that time.
+I don't maintain this repo constantly. I check in now and then and make updates that suit me. So if you want a change, the best way is to **fork it and build it the way you want.** A coding agent (Claude Code, Cursor, Copilot, or similar) can help you get set up and make changes quickly. Make it yours.
 
-It adds friction, not a lock. You can turn it off in Break after a 5-minute wait, and [these ways around it](docs/INSTALLATION.md#limits) always remain.
+If you want to share something back, open a pull request or an issue. I may not respond quickly, and I may not merge everything, but I'll read it.
 
-## Useful commands
+## Questions or feedback?
 
-```bash
-npm test            # Jest and Python static checks
-npm run test:jest   # JavaScript unit tests
-npm run test:static # Python static checks
-npm run lint        # ESLint
-```
+I'm happy to answer questions about the development process and the high-level architecture and design decisions. For example, why it's split into React Native and Android services, or how the monitoring and intervention pieces fit together.
 
-## Project layout
+I'm not able to help with detailed, line-by-line debugging or setup questions. For those, a coding agent working in your own fork will do a better job.
 
-```text
-App.tsx                              React Native entry point and navigation
-components/                          Screens and shared UI
-android/app/src/main/java/com/breqk/ Native Android services, modules, and detectors
-tests/unit/                          Jest unit tests
-tests/static/                        Static architecture and wiring checks
-docs/                                Architecture notes, installation, and task history
-```
-
-## Project status
-
-Break is an actively developed project. The Android app and core flows are implemented, while reliability of accessibility-based detection can vary as supported apps update their interfaces. Automated tests cover selected logic and project wiring; they do not replace device testing. Store release readiness and iOS feature parity are not claimed.
-
-## Privacy
-
-Usage monitoring and intervention are performed on device. The accessibility service reads what is on screen to recognize Reels, Shorts, blocked websites and the settings pages Break protects; this is never uploaded. Break has no account or server. Its in-app browser connects to the sites you open. Reflection data is stored in the app's private Room database; the feature has no synchronization path, and attempted URLs are not persisted. See [the reflection privacy notes](docs/REFLECTIONS.md) for details.
-
-**Optional typed-phrase deletion safeguard (Android only):** under Customize → Deletion Prevention you can turn on "Require phrase to delete" and choose a phrase. After the 60-second uninstall pause you must type it exactly (case-sensitive, outer spaces ignored) before the overlay lets the uninstall continue. The phrase is stored only in on-device preferences, is checked natively, and is never logged or sent off-device. It is off by default and does not change the existing pause when disabled.
-
-## License
-
-This repository is public! Fork it, clone it, do whatever you want!
-Just give the original credits to me please!
-
+You can reach me by opening an issue at [github.com/OmRanAlot/Break/issues](https://github.com/OmRanAlot/Break/issues) or through my [GitHub profile](https://github.com/OmRanAlot).
