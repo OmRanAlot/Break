@@ -15,7 +15,23 @@ export const formatDeletionCountdown = remainingSeconds => {
   return `${minutes}:${String(seconds).padStart(2, '0')}`;
 };
 
-const DeletionDisablePauseModal = ({ visible, onCancel, onConfirm }) => {
+/** Default wording. Other opt-in protections pass their own `copy` with these keys. */
+const DELETION_COPY = {
+  title: 'Turn off deletion prevention?',
+  intro:
+    'You turned this on to protect against impulsive deletion. Are you sure you want to remove that protection?',
+  ready: 'You can now turn off deletion prevention.',
+  waiting: 'Deletion prevention stays on during this wait.',
+  keepLabel: 'Keep deletion prevention',
+  offLabel: 'Turn off deletion prevention',
+};
+
+const DeletionDisablePauseModal = ({
+  visible,
+  onCancel,
+  onConfirm,
+  copy = DELETION_COPY,
+}) => {
   const [confirmReady, setConfirmReady] = useState(false);
   const [remainingSeconds, setRemainingSeconds] = useState(
     DISABLE_PAUSE_MS / 1000,
@@ -87,17 +103,11 @@ const DeletionDisablePauseModal = ({ visible, onCancel, onConfirm }) => {
       <View style={styles.infoModalOverlay}>
         <View style={styles.infoModalCard}>
           <View style={styles.infoModalContent}>
-            <Text style={styles.infoModalTitle}>
-              Turn off deletion prevention?
-            </Text>
+            <Text style={styles.infoModalTitle}>{copy.title}</Text>
             <Text
-              style={[
-                styles.infoModalBulletText,
-                styles.deletionDisableIntro,
-              ]}
+              style={[styles.infoModalBulletText, styles.deletionDisableIntro]}
             >
-              You turned this on to protect against impulsive deletion. Are you
-              sure you want to remove that protection?
+              {copy.intro}
             </Text>
             <Text
               style={[
@@ -121,9 +131,7 @@ const DeletionDisablePauseModal = ({ visible, onCancel, onConfirm }) => {
               style={styles.deletionCountdownCaption}
               accessibilityLiveRegion="polite"
             >
-              {confirmReady
-                ? 'You can now turn off deletion prevention.'
-                : 'Deletion prevention stays on during this wait.'}
+              {confirmReady ? copy.ready : copy.waiting}
             </Text>
           </View>
 
@@ -132,7 +140,7 @@ const DeletionDisablePauseModal = ({ visible, onCancel, onConfirm }) => {
               style={styles.infoModalCancelButton}
               activeOpacity={0.7}
               accessibilityRole="button"
-              accessibilityLabel="Keep deletion prevention"
+              accessibilityLabel={copy.keepLabel}
               onPress={onCancel}
             >
               <Text style={styles.infoModalCancelText}>Keep protection</Text>
@@ -145,14 +153,12 @@ const DeletionDisablePauseModal = ({ visible, onCancel, onConfirm }) => {
               ]}
               activeOpacity={0.7}
               accessibilityRole="button"
-              accessibilityLabel="Turn off deletion prevention"
+              accessibilityLabel={copy.offLabel}
               accessibilityState={{ disabled: !confirmReady }}
               onPress={confirmReady ? onConfirm : undefined}
               disabled={!confirmReady}
             >
-              <Text style={styles.deletionDisableButtonText}>
-                Turn off
-              </Text>
+              <Text style={styles.deletionDisableButtonText}>Turn off</Text>
             </TouchableOpacity>
           </View>
         </View>

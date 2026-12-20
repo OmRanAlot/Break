@@ -1,13 +1,10 @@
 package com.Break.accessibility;
-import com.Break.ReelsInterventionService;
 import com.Break.MainActivity;
 import com.Break.R;
 
-import android.content.ComponentName;
 import android.content.Intent;
 import android.os.Bundle;
 import android.provider.Settings;
-import android.text.TextUtils;
 import android.util.Log;
 
 import androidx.appcompat.app.AppCompatActivity;
@@ -19,7 +16,7 @@ import androidx.appcompat.app.AppCompatActivity;
  * ReelsInterventionService in system Accessibility Settings.
  *
  * Flow:
- *   App opens → onCreate() → onResume() → isAccessibilityServiceEnabled()?
+ *   App opens → onCreate() → onResume() → AccessibilityStatus.isEnabled()?
  *     YES → forward to MainActivity (FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_CLEAR_TASK), finish()
  *     NO  → stay on this screen; show CTA button
  *   User taps CTA → Settings.ACTION_ACCESSIBILITY_SETTINGS opens
@@ -57,7 +54,7 @@ public class AccessibilityPermissionActivity extends AppCompatActivity {
         super.onResume();
         Log.d(TAG, "onResume: checking if accessibility service is enabled");
 
-        if (isAccessibilityServiceEnabled()) {
+        if (AccessibilityStatus.isEnabled(this)) {
             // Permission granted — clear the gate and proceed to the main app
             Log.d(TAG, "onResume: service IS enabled → forwarding to MainActivity");
             Intent intent = new Intent(this, MainActivity.class);
@@ -72,47 +69,4 @@ public class AccessibilityPermissionActivity extends AppCompatActivity {
         }
     }
 
-    // ── Permission check ───────────────────────────────────────────────────────
-
-    /**
-     * Checks whether ReelsInterventionService is listed in the system's enabled
-     * accessibility services. No special Android permission is required to call this.
-     *
-     * The setting is a colon-delimited string of "package/class" pairs, e.g.:
-     *   "com.example.app/.MyService:com.other.app/.OtherService"
-     *
-     * @return true if ReelsInterventionService is enabled, false otherwise.
-     */
-    private boolean isAccessibilityServiceEnabled() {
-        ComponentName expectedComponent = new ComponentName(this, ReelsInterventionService.class);
-        String expectedFlat = expectedComponent.flattenToString();
-
-        String enabledServices = Settings.Secure.getString(
-                getContentResolver(),
-                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        );
-
-        Log.d(TAG, "isAccessibilityServiceEnabled: raw value = " + enabledServices);
-        Log.d(TAG, "isAccessibilityServiceEnabled: looking for = " + expectedFlat);
-
-        if (enabledServices == null) {
-            Log.d(TAG, "isAccessibilityServiceEnabled: ENABLED_ACCESSIBILITY_SERVICES is null → false");
-            return false;
-        }
-
-        // Split the colon-delimited string and do a case-insensitive match on each entry
-        TextUtils.SimpleStringSplitter splitter = new TextUtils.SimpleStringSplitter(':');
-        splitter.setString(enabledServices);
-
-        while (splitter.hasNext()) {
-            String service = splitter.next();
-            if (service.equalsIgnoreCase(expectedFlat)) {
-                Log.d(TAG, "isAccessibilityServiceEnabled: MATCH found → true");
-                return true;
-            }
-        }
-
-        Log.d(TAG, "isAccessibilityServiceEnabled: no match → false");
-        return false;
-    }
 }

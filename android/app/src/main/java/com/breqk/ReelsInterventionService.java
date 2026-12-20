@@ -107,6 +107,7 @@ import com.Break.shortform.budget.HomeFeedCounter;
 import com.Break.shortform.metrics.HomeFeedScrollMeter;
 import com.Break.shortform.intervention.InterventionOverlay;
 import com.Break.shortform.intervention.ShortFormStateMachine;
+import com.Break.accessibility.AccessibilityPagePause;
 import com.Break.uninstall.UninstallLockOverlay;
 import com.Break.uninstall.UninstallScreenDetector;
 
@@ -168,6 +169,8 @@ public class ReelsInterventionService extends AccessibilityService {
     // --- WindowManager Overlays ---
     private InterventionOverlay interventionOverlay;
     private UninstallLockOverlay uninstallOverlay;
+    // "Keep protection on": pause on Break's own accessibility settings page.
+    private AccessibilityPagePause accessibilityPagePause;
     private ContentFilterLockOverlay contentFilterOverlay;
 
     // --- Mindful Viewing Coach (YouTube typing gate) ---
@@ -275,6 +278,8 @@ public class ReelsInterventionService extends AccessibilityService {
         youtubeDetector   = new YouTubeDetector(this, TAG);
         interventionOverlay = new InterventionOverlay(this, mainHandler);
         uninstallOverlay = new UninstallLockOverlay(this, mainHandler);
+        if (accessibilityPagePause != null) accessibilityPagePause.stop();
+        accessibilityPagePause = new AccessibilityPagePause(this, mainHandler);
         contentFilterOverlay = new ContentFilterLockOverlay(this, mainHandler);
         BrowserBarContentFilter.setLockOverlay(contentFilterOverlay);
         coachGate = new YouTubeCoachGate(this, mainHandler, frameworkClassFilter, TAG);
@@ -421,6 +426,11 @@ public class ReelsInterventionService extends AccessibilityService {
         // if (coachGate != null) {
         //     coachGate.onAccessibilityEvent(packageName, event);
         // }
+
+        // Independent of the uninstall watch below, which returns early for Settings events.
+        if (accessibilityPagePause != null) {
+            accessibilityPagePause.onEvent(packageName, event);
+        }
 
         // ── Uninstall-screen detection (UNINSTALL_WATCH) ──────────────────────────────
         // Runs BEFORE the in-Reels app-switch block so that a Settings/packageinstaller
@@ -591,6 +601,7 @@ public class ReelsInterventionService extends AccessibilityService {
         // Service interrupted (e.g. user revoked permission) — clean up any visible overlay
         dismissIntervention();
         if (uninstallOverlay != null) uninstallOverlay.dismiss();
+        if (accessibilityPagePause != null) accessibilityPagePause.stop();
         if (contentFilterOverlay != null) contentFilterOverlay.dismiss();
         BrowserBarContentFilter.setLockOverlay(null);
         if (budgetConfigListener != null) {
@@ -616,6 +627,7 @@ public class ReelsInterventionService extends AccessibilityService {
     public void onDestroy() {
         BrowserBarContentFilter.cancelDeferredCallbacks();
         if (uninstallOverlay != null) uninstallOverlay.dismiss();
+        if (accessibilityPagePause != null) accessibilityPagePause.stop();
         if (contentFilterOverlay != null) contentFilterOverlay.dismiss();
         BrowserBarContentFilter.setLockOverlay(null);
         if (budgetConfigListener != null) {

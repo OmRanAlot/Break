@@ -120,6 +120,7 @@ const generateModeSummary = mode => {
   let interceptCount = 0;
   let reelsCount = 0;
   for (const pkg of Object.keys(overrides)) {
+    if (overrides[pkg]?.enabled === false) continue; // switched off in this mode
     if (overrides[pkg]?.app_open_intercept) interceptCount++;
     if (overrides[pkg]?.reels_detection) reelsCount++;
   }
@@ -127,7 +128,9 @@ const generateModeSummary = mode => {
   if (interceptCount > 0 && reelsCount > 0) {
     parts.push('Full blocking');
   } else if (interceptCount > 0) {
-    parts.push('Intercepts on all apps');
+    parts.push(
+      `Intercepts on ${interceptCount} ${interceptCount === 1 ? 'app' : 'apps'}`,
+    );
   } else if (reelsCount > 0) {
     parts.push('Reels blocking');
   }
@@ -169,6 +172,19 @@ const ModeCard = ({ modeId, mode, isActive, onToggleActive, onOpenDetails }) => 
           <ModeIcon name={mode.icon} size={22} color={accent} />
         </View>
         <View style={styles.modeCardInfo}>
+          {/* In the text column, not floating: it used to cover the switch. */}
+          {isActive && (
+            <View
+              style={[
+                styles.activeBadge,
+                { backgroundColor: mode.color + '20' },
+              ]}
+            >
+              <Text style={[styles.activeBadgeText, { color: mode.color }]}>
+                Active Now
+              </Text>
+            </View>
+          )}
           <Text style={styles.modeCardName}>{mode.name}</Text>
           <Text style={styles.modeCardSummary} numberOfLines={2}>
             {generateModeSummary(mode)}
@@ -188,16 +204,6 @@ const ModeCard = ({ modeId, mode, isActive, onToggleActive, onOpenDetails }) => 
       >
         <Text style={styles.modeEditLinkText}>Rename &amp; schedule ▸</Text>
       </TouchableOpacity>
-
-      {isActive && (
-        <View
-          style={[styles.activeBadge, { backgroundColor: mode.color + '20' }]}
-        >
-          <Text style={[styles.activeBadgeText, { color: mode.color }]}>
-            Active Now
-          </Text>
-        </View>
-      )}
     </View>
   );
 };

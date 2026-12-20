@@ -126,11 +126,10 @@ export const styles = StyleSheet.create({
     fontWeight: '500',
   },
   activeBadge: {
-    position: 'absolute',
-    top: 10,
-    right: 10,
+    alignSelf: 'flex-start',
+    marginBottom: 6,
     paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingVertical: 3,
     borderRadius: 6,
   },
   activeBadgeText: {

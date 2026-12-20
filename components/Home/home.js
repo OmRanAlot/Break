@@ -36,10 +36,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path, Circle } from 'react-native-svg';
 import useDigitalWellbeing from './useDigitalWellbeing';
 import ManagedAppsList from './ManagedAppsList';
+import UsageAccessPrompt from './UsageAccessPrompt';
 import HomeScrollBudgetCard from './HomeScrollBudgetCard';
 import FreeBreakCard from './FreeBreakCard';
 import ActiveModeBanner from './ActiveModeBanner';
 import { MANAGED_APPS } from '../managedApps/manifest';
+import { resolveAppPolicy } from '../shared/activeModeSettings';
 import { styles, L } from './home.styles';
 import { formatTime, formatCount } from '../common/format';
 import useCountUp, {
@@ -107,7 +109,10 @@ const StatCard = ({ label, rawValue, formatFn, loading }) => {
       ) : (
         <Text style={styles.statValue}>{valueText}</Text>
       )}
-      <Text style={styles.statLabel}>{label}</Text>
+      {/* Shrinks instead of breaking "Notifications" mid-word at large font sizes */}
+      <Text style={styles.statLabel} numberOfLines={1} adjustsFontSizeToFit>
+        {label}
+      </Text>
     </View>
   );
 };
@@ -209,7 +214,7 @@ const Home = ({ navigation, onSetup }) => {
             const effective = {};
             // Base apps with their mode overrides merged on top.
             Object.keys(base).forEach(pkg => {
-              effective[pkg] = { ...base[pkg], ...(overrides[pkg] || {}) };
+              effective[pkg] = resolveAppPolicy(base[pkg], overrides[pkg]);
             });
             // Apps that only exist as mode overrides still need a row.
             Object.keys(overrides).forEach(pkg => {
@@ -314,7 +319,11 @@ const Home = ({ navigation, onSetup }) => {
   // is already the EFFECTIVE policy (base + active mode overrides layered in
   // loadPolicies), so this reflects what the mode is really doing.
   const interceptedLabels = Object.keys(appPolicies)
-    .filter(pkg => appPolicies[pkg]?.app_open_intercept === true)
+    .filter(
+      pkg =>
+        appPolicies[pkg]?.enabled !== false &&
+        appPolicies[pkg]?.app_open_intercept === true,
+    )
     .map(pkg => MANAGED_APPS.find(a => a.pkg === pkg)?.label)
     .filter(Boolean);
 
@@ -718,6 +727,8 @@ const Home = ({ navigation, onSetup }) => {
                 </View>
               </View>
             ))
+          ) : error === 'usage_permission_missing' ? (
+            <UsageAccessPrompt />
           ) : topApps.length === 0 ? (
             <Text style={styles.emptyText}>No usage data available yet</Text>
           ) : (

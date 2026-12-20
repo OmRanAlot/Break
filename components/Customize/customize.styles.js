@@ -169,6 +169,19 @@ export const styles = StyleSheet.create({
     fontWeight: '700',
     color: L.charcoal,
   },
+  keepProtectionStatus: {
+    marginTop: 12,
+  },
+  keepProtectionCommand: {
+    marginTop: 8,
+    padding: 12,
+    borderRadius: 8,
+    backgroundColor: L.border,
+    color: L.charcoal,
+    fontFamily: 'monospace',
+    fontSize: 12,
+    lineHeight: 18,
+  },
   guardButtonRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -304,10 +317,14 @@ export const styles = StyleSheet.create({
   deletionDisableButtonDisabled: {
     opacity: 0.35,
   },
+  // flex 0: these reuse infoModalBulletText, whose flex 1 is for bullet rows and
+  // collapses a stand-alone paragraph to zero height.
   deletionDisableIntro: {
+    flex: 0,
     marginBottom: 10,
   },
   deletionDisableInstruction: {
+    flex: 0,
     marginBottom: 4,
   },
   deletionDisableButtonText: {

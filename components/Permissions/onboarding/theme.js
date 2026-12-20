@@ -10,9 +10,9 @@
  *   #f4f3f1  screen background          → bg
  *   #1a1815  primary ink                → ink
  *   #161412  near-black (pills/icons)   → inkDeep
- *   #a4a09a  body copy                  → body
- *   #9c988f  small uppercase labels     → label
- *   #bdb9b1  back / step counter        → faint
+ *   #625e56  body copy                  → body   (design: #a4a09a)
+ *   #6b675e  small uppercase labels     → label  (design: #9c988f)
+ *   #6b675e  back / step counter        → faint  (design: #bdb9b1)
  *   #6c685f  disabled row text          → dim
  *   #fbfbfa  card surface               → card
  *   #eae8e4  card / divider border      → border
@@ -20,6 +20,9 @@
  *   #ededeb  permission icon tile/chip  → tile
  *   #f0efed  reassurance card           → reassure
  *   #d2cfca  unchecked control border   → controlBorder
+ *
+ * body/label/faint are darker than the mockup on purpose: the original greys were
+ * 1.8–2.5:1 on the background and hard to read; these clear WCAG AA (4.5:1).
  */
 
 export const T = {
@@ -28,9 +31,9 @@ export const T = {
   inkDeep: '#161412',
   onInk: '#f6f4f1',
   iconOnInk: '#f4f3f1',
-  body: '#a4a09a',
-  label: '#9c988f',
-  faint: '#bdb9b1',
+  body: '#625e56',
+  label: '#6b675e',
+  faint: '#6b675e',
   dim: '#6c685f',
   card: '#fbfbfa',
   border: '#eae8e4',
@@ -41,4 +44,3 @@ export const T = {
   dotInactive: '#d6d3ce',
   accent: '#1a1815',
 };
-

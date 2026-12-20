@@ -15,7 +15,7 @@ adb logcat
 
 ### See only Break logs
 ```bash
-adb logcat -s AppUsageMonitor ScreenTimeTracker VPNModule BreakVpnService REELS_WATCH BROWSER_WATCH SettingsModule BreakWidget ACC_PERM_GATE AppNameResolver ServiceHelper BreakPrefs MODE_MGR MODE_SCHED MODE_NOTIFY APP_ROUTER LAUNCH_INTERCEPT CONTENT_FILTER FEED_SCROLL SETTINGS_LOCK 
+adb logcat -s AppUsageMonitor ScreenTimeTracker VPNModule BreakVpnService REELS_WATCH BROWSER_WATCH SettingsModule BreakWidget ACC_PERM_GATE ACC_GUARD AppNameResolver ServiceHelper BreakPrefs MODE_MGR MODE_SCHED MODE_NOTIFY APP_ROUTER LAUNCH_INTERCEPT CONTENT_FILTER FEED_SCROLL SETTINGS_LOCK 
 ``` 
 
 ### All errors across Break tags
@@ -52,9 +52,12 @@ Filter with: `adb logcat -s <TAG>`
 | `BROWSER_WATCH` | `BrowserBarContentFilter.java` (static helper invoked by the single **`ReelsInterventionService`**; `ContentFilterService` removed) | Browser omnibar/host URL detection — `BLOCKED_DOMAINS` redirect; not Reels/Shorts |
 | `SettingsModule` | `bridge/SettingsModule.java` | SharedPreferences reads/writes: blocked apps, monitoring toggle, scroll budget config |
 | `BreakWidget` | `widget/BreakWidgetProvider.java` | Home screen widget update events |
+| `OnboardingStore` | `onboarding/OnboardingStore.java` | `[SETUP]` — setup state could not be read (schedules allowed) |
+| `MainActivity` | `MainActivity.java` | Activity restored by Android; old launch link dropped |
 | `ACC_PERM_GATE` | `accessibility/AccessibilityPermissionActivity.java` | Accessibility permission gate screen lifecycle |
+| `ACC_GUARD` | `accessibility/AccessibilityGuard.java`, `AccessibilityRestorer.java`, `AccessibilityGuardNotifier.java`, `AccessibilityStatus.java`, `AccessibilityPagePause.java`, `AccessibilityOffNotice.java`, `bridge/AccessibilityGuardModule.java` | "Keep protection on": pauses on the settings page, notices Break's accessibility service going off, turns it back on (ADB setup) or reminds |
 | `AppNameResolver` | `monitor/AppNameResolver.java` | Package name to app label resolution (LRU cache) |
-| `ServiceHelper` | `monitor/ServiceHelper.java` | Foreground service start compatibility helper |
+| `ServiceHelper` | `monitor/ServiceHelper.java` | Foreground service start compatibility helper; `[CAN_MONITOR]` permission check and `[RESUME]` start after a reboot |
 | `BreakPrefs` | `prefs/BreakPrefs.java` | Per-app policy reads/writes, mode resolution, migration, blocked_apps sync |
 | `MODE_MGR` | `mode/ModeManager.java` | Mode activation/deactivation, schedule alarm registration, blocked_apps sync |
 | `MODE_SCHED` | `mode/ModeSchedulerReceiver.java` | AlarmManager schedule start/end intents, BOOT_COMPLETED re-registration |
@@ -85,8 +88,8 @@ Filter with: `adb logcat -s <TAG>`
 | `prefs/` | `BreakPrefs` |
 | `mode/` | `ModeManager`, `ModeSchedulerReceiver` |
 | `widget/` | `BreakWidgetProvider` |
-| `accessibility/` | `AccessibilityPermissionActivity` |
-| `uninstall/` | `UninstallLockOverlay`, `UninstallScreenDetector` — uninstall-lock subsystem (TAG `REELS_WATCH`, prefix `[UNINSTALL_WATCH]`) |
+| `accessibility/` | `AccessibilityPermissionActivity`, `AccessibilityStatus`, `AccessibilityGuard` (+ `Policy`, `Restorer`, `GuardNotifier`), `AccessibilityPagePause` (+ `PageDetector`), `AccessibilityOffNotice` |
+| `uninstall/` | `UninstallLockOverlay` (+ `PauseScreen`, its wording), `UninstallScreenDetector` — uninstall-lock subsystem (TAG `REELS_WATCH`, prefix `[UNINSTALL_WATCH]`) |
 | `shortform/` | `AppEventRouter`, `ContentFilter`, `detection/YouTubeDetector`, `budget/`, `intervention/`, `platform/*/`, `detection/*/` |
 
 Single top-level accessibility service: **`ReelsInterventionService`** (TAG `REELS_WATCH`). It also hosts the merged browser omnibar filter via the static helper `BrowserBarContentFilter` (TAG `BROWSER_WATCH`) and the uninstall-lock subsystem (`uninstall/`). **`ContentFilterService` has been removed** — there is no longer a second accessibility service or toggle.
@@ -177,7 +180,7 @@ adb logcat -s ScreenTimeTracker | findstr "[COMPREHENSIVE]" OR findstr "[UNLOCK_
 | `[RECENTS_DETECT]` | Foreground returned null (user is in recents / between apps); `allowedThisSession`, `appOpenTimestamps`, and `lastPopupShownTimestamps` are cleared for the departing app, and `currentForegroundApp` is reset to `""` — ensures returning to a blocked app re-arms the overlay (fixes home→blocked-app suppression bug) |
 | `[OVERLAY_PERSIST]` | User is in recents/launcher while overlay is active; overlay stays visible indefinitely instead of being dismissed (grace timer reset to 0). Overlay only dismisses when user switches to a different non-system app or exceeds safety timeout |
 | `[RECURRING_OVERLAY]` | Active mode has `recurring_overlay` enabled; intercept overlay re-shown on a blocked app because the per-mode interval (`overlay_interval_seconds`) elapsed since the last dismissal |
-| `[FG_DETECT]` | Enhanced foreground detection — background transitions, launcher resolution |
+| `[FG_DETECT]` | Foreground detection: launcher resolution |
 
 Filter:
 ```powershell
@@ -295,7 +298,7 @@ adb logcat -s MODE_MGR
 | Prefix | Meaning |
 |--------|---------|
 | `[RECEIVE]` | Broadcast received (alarm or boot) |
-| `[BOOT]` | BOOT_COMPLETED — alarm re-registration + current schedule check |
+| `[BOOT]` | BOOT_COMPLETED — alarm re-registration + current schedule check; also starts monitoring (`ServiceHelper` `[RESUME]`) |
 | `[START]` | Schedule start alarm fired for a mode |
 | `[END]` | Schedule end alarm fired for a mode |
 
@@ -485,6 +488,31 @@ adb logcat -s ACC_PERM_GATE
 
 ---
 
+### AccessibilityGuard and helpers — Tag: `ACC_GUARD`
+
+| Prefix | Meaning |
+|--------|---------|
+| `[WATCH]` | Started / stopped watching the system accessibility setting |
+| `[TOGGLE]` | "Keep protection on" switched on or off |
+| `[OFF]` | Service found off: `reason=` (`setting_changed`, `heartbeat`, `app_open`, `toggle`) and the response |
+| `[ON]` | Service seen on for the first time, or back on after a reminder |
+| `[RESTORE]` | Turn-on attempt: `written=true/false` or the error |
+| `[NOTIFY]` | Reminder posted, or skipped because notifications are off |
+| `[STATUS]` | The enabled-services setting could not be read |
+| `[CHECK]` | A check failed unexpectedly (the caller keeps running) |
+| `[PAGE]` | Pause on Break's page in Android's accessibility settings (`AccessibilityPagePause`): `watching`, `armed` once the user has left Settings, page opened. The pause itself logs with the same prefix under `REELS_WATCH` (`UninstallLockOverlay`) |
+| `[NOTICE]` | "Turn accessibility back on" used on the app-open pause (`AccessibilityOffNotice`) |
+| `[BRIDGE]` | A JS call failed |
+
+Filter:
+```bash
+adb logcat -s ACC_GUARD ServiceHelper
+```
+
+Pauses while accessibility is off are logged by `AppUsageMonitor`: `[INTERCEPT_DECISION] … pause= fallback=`, and `[FALLBACK]` when accessibility went off while an app was already open.
+
+---
+
 ### BreakWidgetProvider.java — Tag: `BreakWidget`
 
 Filter:
@@ -552,10 +580,14 @@ JS logs use `console.log('[Prefix] message')` so you can grep Metro output.
 | Prefix | File | What it covers |
 |--------|------|----------------|
 | `[Home]` | `components/Home/home.js` | Stats loading, scroll budget init/polling, monitoring start, navigation |
+| `[UsageAccessPrompt]` | `components/Home/UsageAccessPrompt.js` | Opening Usage Access settings from Home |
+| `[LaunchLink]` | `components/shared/launchLink.js` | Launch deep link already used or discarded |
+| `[Browser]` | `components/Browser/BrowserScreen.js` | Unsupported platform in a link, failed page loads |
 | `[useDigitalWellbeing]` | `components/Home/useDigitalWellbeing.js` | Cache hits/misses, fetch duration, raw stat values, top apps count |
 | `[Customize]` | `components/Customize/customize.js` | Settings load/save, toggle states, preview actions, preset selection |
 | `[SettingsLock]` | `components/Customize/useSettingsLock.js`, `SettingsLockGate.js`, `SettingsLockSection.js` | Settings Change Lock UI: state refresh, mark-dirty, exit→startLock, enable/duration changes |
 | `[DeletionPhrase]` | `components/Customize/DeletionPhraseSection.js` | Typed-phrase deletion safeguard UI: enable/disable/change state transitions. Phrase values are never logged. |
+| `[KeepProtection]` | `components/Customize/useAccessibilityGuard.js`, `KeepProtectionSection.js` | "Keep protection on" state read/save and the notification permission result |
 | `[PermissionsScreen]` | `components/Permissions/PermissionsScreen.js` | Permission request flow, screen advancement |
 | `[ModesScreen]` | `components/Modes/ModesScreen.js` | Modes list: load, activate/deactivate toggle, metadata save/delete |
 | `[ModeMeta]` | `components/Modes/ModeMetaSheet.js` | Mode metadata sheet (name/icon/color/schedule): save, unsaved-changes discard guard |
@@ -723,6 +755,13 @@ adb logcat -s AppUsageMonitor VPNModule BreakVpnService REELS_WATCH > session_lo
 | `uninstall_lock_enabled` | boolean | `false` | Feature toggle: show the 30s lock-in overlay on the Break uninstall screen (`[UNINSTALL_WATCH]`) |
 | `uninstall_lock_consent_version` | String | `""` | Consent version the user accepted for uninstall lock (current: `2026-05-12-v1`) |
 | `uninstall_lock_consent_at` | long | `0` | Epoch ms when uninstall-lock consent was given |
+| `acc_guard_enabled` | boolean | `false` | Opt-in "Keep protection on" toggle (`ACC_GUARD`). Nothing below acts while it is off. |
+| `acc_guard_consent_version` | String | `""` | Consent text version the user accepted (current: `2026-12-20-v2`) |
+| `acc_guard_consent_at` | long | `0` | Epoch ms of that consent |
+| `acc_guard_seen_on` | boolean | `false` | The accessibility service has been on at least once, so "off" is a change and not first setup |
+| `acc_guard_last_notified_at` | long | `0` | Epoch ms of the last reminder; removed when the service is back or the toggle is turned off |
+| `acc_guard_restore_window_at` | long | `0` | Start of the current 10-minute turn-on window |
+| `acc_guard_restore_count` | int | `0` | Turn-ons used in that window (max 3) |
 | `intercept_settings` | String (JSON) | `"{}"` | Per-app intercept overlay config: `{"com.pkg": {"message": "...", "delay_secs": 15, "popup_delay_min": 10}}`. `popup_delay_min` = `Integer.MAX_VALUE` means "once per open". Falls back to global values when absent. |
 | `settings_lock_enabled` | boolean | `false` | Feature toggle: opt-in Settings Change Lock (`[SETTINGS_LOCK]`). When on, each scope locks after the user edits & leaves it. |
 | `settings_lock_duration_ms` | long | `86400000` (24h) | How long a scope stays read-only after an edit, clamped 24h–7d. Picked in the Customize toggle. |

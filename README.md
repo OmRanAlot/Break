@@ -12,6 +12,7 @@
 - **Scroll budgets:** Set limits for supported feeds and track feed activity.
 - **Restricted-site reflection gate:** Block configured domains in Break's browser and require a saved reflection before continuing. Reflections remain in a private, on-device database.
 - **Usage overview:** View screen-time and app-usage information available from Android's usage statistics.
+- **Keep protection on (optional):** Makes it harder to switch off Break's accessibility access on impulse. See [below](#keep-protection-on-optional).
 - **Privacy and safety controls:** Configure optional settings and uninstall locks; the app does not require a VPN connection for monitoring.
 
 ## Technical overview
@@ -46,6 +47,19 @@ npm run android
 
 Some features need user-granted Android access, including Usage Access, Accessibility, and display-over-other-apps access. Follow the in-app setup flow on the device. Monitoring and feed detection should be validated on a real device with the target apps installed; emulator behavior may differ.
 
+See [docs/INSTALLATION.md](docs/INSTALLATION.md) for installing an APK, optional setup from a computer, and removing Break.
+
+## Keep protection on (optional)
+
+Reels, Shorts and website blocking need Break's accessibility service, so switching it off is the quickest way around them. This option is off by default. You can turn it on during setup or under Customize → Accessibility protection. It then does four things:
+
+1. **Pauses the settings page.** Opening Break's page in Android's accessibility settings shows a 60-second pause, and asks for your deletion phrase if you set one. Going home always works.
+2. **Turns itself back on.** This needs a [one-time command from a computer](docs/INSTALLATION.md#optional-let-break-turn-its-accessibility-service-back-on). Break tries at most 3 times in 10 minutes and never changes other apps' services.
+3. **Reminds you**, at most once a day, if it can't turn itself back on.
+4. **Pauses your apps more often while accessibility is off:** on every open and at least every 5 minutes. Websites can't be blocked during that time.
+
+It adds friction, not a lock. You can turn it off in Break after a 5-minute wait, and [these ways around it](docs/INSTALLATION.md#limits) always remain.
+
 ## Useful commands
 
 ```bash
@@ -72,7 +86,7 @@ Break is an actively developed project. The Android app and core flows are imple
 
 ## Privacy
 
-Usage monitoring and intervention are performed on device. Reflection data is stored in the app's private Room database; the feature has no synchronization path, and attempted URLs are not persisted. See [the reflection privacy notes](docs/REFLECTIONS.md) for details.
+Usage monitoring and intervention are performed on device. The accessibility service reads what is on screen to recognize Reels, Shorts, blocked websites and the settings pages Break protects; this is never uploaded. Break has no account or server. Its in-app browser connects to the sites you open. Reflection data is stored in the app's private Room database; the feature has no synchronization path, and attempted URLs are not persisted. See [the reflection privacy notes](docs/REFLECTIONS.md) for details.
 
 **Optional typed-phrase deletion safeguard (Android only):** under Customize → Deletion Prevention you can turn on "Require phrase to delete" and choose a phrase. After the 60-second uninstall pause you must type it exactly (case-sensitive, outer spaces ignored) before the overlay lets the uninstall continue. The phrase is stored only in on-device preferences, is checked natively, and is never logged or sent off-device. It is off by default and does not change the existing pause when disabled.
 
