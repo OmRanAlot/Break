@@ -153,7 +153,9 @@ const BlockerInterstitial: React.FC<Props> = ({
       if (budgetInterval) clearInterval(budgetInterval);
       console.log('[BlockerInterstitial] unmounted — animations and countdown stopped');
     };
-  }, []); // mount-only
+    // Mount-only: the countdown and rings must not restart when props change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // ── Interpolations ────────────────────────────────────────────────────────
   // Each ring: starts at scale 0.6 (slightly smaller than text), expands to 2.2

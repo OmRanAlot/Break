@@ -3,6 +3,38 @@
 **Date Started:** 2026-06-30
 **Status:** `[x] Done — Home is the only mode editor; lock + editor page removed`
 
+## 2026-12-20 — Keep protection on (all phases) + monitoring after reboot (B28)
+
+**Branch:** `feature/onboarding-connectivity`, together with the onboarding work below.
+**Plan:** `.claude/plan/accessibility-turn-off-protection.md`. Details in `docs/TASKS.md`.
+
+Nothing acts unless the toggle is on. Tested on the `TEST_BREAK` emulator (Android 16). Phases 3–5 are
+installed on the Pixel 9 Pro XL, but the settings-page pause is not checked there; Samsung is untested.
+
+**Test gotchas:**
+- The emulator's Play Store updates WebView, which kills Break. Disable `com.android.vending` first.
+- Android drops services of apps that are not installed from the enabled list, so test
+  "other services are kept" with a real one (the system Accessibility Menu).
+
+- `uiautomator dump` restarts Break's service, which disarms the settings-page pause. Use screenshots there.
+- An active mode's overrides win over the app's own policy; remove them when testing a Reels-only app.
+
+## 2026-12-19 — Onboarding UI + connectivity pass
+
+**Branch:** `feature/onboarding-connectivity` (from `main`).
+
+Device walkthrough of a fresh install on the Pixel 9 Pro XL (Android 17, font scale 1.3).
+Fixed B23–B27 and the onboarding layout; details in `docs/TASKS.md`.
+
+**Device-test gotchas:**
+- `am force-stop com.Break` makes Android switch off its accessibility service. Use
+  `curl -X POST localhost:8081/reload` to reload JS instead.
+- Do not revoke usage access with `appops set --uid`: the Settings switch cannot clear it.
+- The debug "Open debugger to view warnings" banner covers the bottom button and eats taps.
+
+**Open:** the widget shows invented numbers (`home.js` calls `updateWidgetStats(85, 45, …)`);
+the "Testing" mode is still visible to users.
+
 ## 2026-12-15 — Overlay flicker on YouTube Shorts (B21) + first-launch crash (B22)
 
 **Branch:** `bugs/shorts-overlay-flicker` (from `main`).

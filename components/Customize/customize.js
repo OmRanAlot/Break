@@ -45,6 +45,7 @@ import ScrollBudgetSection from './ScrollBudgetSection';
 import DeletionInfoModal from './DeletionInfoModal';
 import DeletionPhraseSection from './DeletionPhraseSection';
 import DeletionDisablePauseModal from './DeletionDisablePauseModal';
+import KeepProtectionSection from './KeepProtectionSection';
 import ContentFilterDoubleSafeModal from './ContentFilterDoubleSafeModal';
 import ContentFilterBothLayersModal from './ContentFilterBothLayersModal';
 import { styles, L } from './customize.styles';
@@ -74,7 +75,7 @@ const BackIcon = ({ color, size }) => (
 );
 
 // ─── Main Component ──────────────────────────────────────────────────────────
-const Customize = ({ navigation }) => {
+const Customize = ({ navigation, route }) => {
   const insets = useSafeAreaInsets();
 
   // Settings on this screen (scroll budget, browser safety, deletion prevention,
@@ -110,6 +111,16 @@ const Customize = ({ navigation }) => {
   // Two states:
   //   - "Saving…"   — shown while a debounced write is pending (opacity held at 1)
   //   - "✓ Saved"   — shown once a commit lands (fades in then out)
+  // "Turn off in Break" opens this screen at its last section. Cleared on the first
+  // drag so it never fights the user's own scrolling.
+  const scrollRef = useRef(null);
+  const showProtection = useRef(route?.params?.section === 'protection');
+  useEffect(() => {
+    if (route?.params?.section !== 'protection') return;
+    showProtection.current = true;
+    scrollRef.current?.scrollToEnd?.({ animated: false });
+  }, [route?.params]);
+
   const savedOpacity = useRef(new Animated.Value(0)).current;
   const savedTimer = useRef(null);
   const [savedLabel, setSavedLabel] = useState('✓  Saved');
@@ -124,9 +135,11 @@ const Customize = ({ navigation }) => {
   // content filter. See useContentFilterGuard / ContentFilterGuard.java.
   const cfGuard = useContentFilterGuard(navigation);
   // Modal shown before enabling Double-safe (explains the two-step commitment).
-  const [cfDoubleSafeModalVisible, setCfDoubleSafeModalVisible] = useState(false);
+  const [cfDoubleSafeModalVisible, setCfDoubleSafeModalVisible] =
+    useState(false);
   // Modal shown when the user taps content filter OFF while Double-safe is on.
-  const [cfBothLayersModalVisible, setCfBothLayersModalVisible] = useState(false);
+  const [cfBothLayersModalVisible, setCfBothLayersModalVisible] =
+    useState(false);
 
   // Called every time the user taps a toggle that gets scheduled.
   // Keeps the pill visible ("Saving…") until the commit fires.
@@ -344,7 +357,9 @@ const Customize = ({ navigation }) => {
     async value => {
       if (!value && cfGuard.doubleSafeEnabled) {
         // Double-safe is still on — can't remove both layers at once.
-        console.log('[Customize] content_filter disable blocked — showing both-layers modal');
+        console.log(
+          '[Customize] content_filter disable blocked — showing both-layers modal',
+        );
         setCfBothLayersModalVisible(true);
         return;
       }
@@ -376,7 +391,9 @@ const Customize = ({ navigation }) => {
   const handleDoubleSafeToggle = useCallback(
     async value => {
       if (value) {
-        console.log('[Customize] cf double-safe enable requested — showing info modal');
+        console.log(
+          '[Customize] cf double-safe enable requested — showing info modal',
+        );
         setCfDoubleSafeModalVisible(true);
         return;
       }
@@ -415,24 +432,17 @@ const Customize = ({ navigation }) => {
     [showSaved],
   );
 
-  const handleUninstallLockToggle = useCallback(
-    value => {
-      // Turning on requires reading the info modal first.
-      // Turning off opens a five-minute foreground pause — no direct disable.
-      if (value) {
-        console.log(
-          '[Customize] uninstall_lock enable requested — showing info',
-        );
-        setDeletionInfoVisible(true);
-        return;
-      }
-      console.log(
-        '[Customize] uninstall_lock disable requested — showing pause',
-      );
-      setDeletionDisablePauseVisible(true);
-    },
-    [],
-  );
+  const handleUninstallLockToggle = useCallback(value => {
+    // Turning on requires reading the info modal first.
+    // Turning off opens a five-minute foreground pause — no direct disable.
+    if (value) {
+      console.log('[Customize] uninstall_lock enable requested — showing info');
+      setDeletionInfoVisible(true);
+      return;
+    }
+    console.log('[Customize] uninstall_lock disable requested — showing pause');
+    setDeletionDisablePauseVisible(true);
+  }, []);
 
   const handleDeletionInfoConfirm = useCallback(() => {
     console.log('[Customize] deletion-prevention info confirmed — enabling');
@@ -454,7 +464,9 @@ const Customize = ({ navigation }) => {
   }, [saveUninstallLock]);
 
   const handleDeletionDisablePauseCancel = useCallback(() => {
-    console.log('[Customize] deletion-prevention disable cancelled — keeping on');
+    console.log(
+      '[Customize] deletion-prevention disable cancelled — keeping on',
+    );
     setDeletionDisablePauseVisible(false);
   }, []);
 
@@ -472,7 +484,8 @@ const Customize = ({ navigation }) => {
 
   // Human-readable Settings Change Lock duration for modal copy.
   const lockDurationLabel = (() => {
-    const h = Math.round((settingsLock.durationMs || 0) / (60 * 60 * 1000)) || 24;
+    const h =
+      Math.round((settingsLock.durationMs || 0) / (60 * 60 * 1000)) || 24;
     if (h < 48) return `${h}h`;
     if (h < 168) return `${Math.round(h / 24)}d`;
     return '1wk';
@@ -501,6 +514,14 @@ const Customize = ({ navigation }) => {
       </View>
 
       <KeyboardAwareScrollView
+        ref={scrollRef}
+        onContentSizeChange={() => {
+          if (showProtection.current)
+            scrollRef.current?.scrollToEnd?.({ animated: false });
+        }}
+        onScrollBeginDrag={() => {
+          showProtection.current = false;
+        }}
         style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
@@ -541,7 +562,9 @@ const Customize = ({ navigation }) => {
               <View
                 style={[
                   styles.toggleRow,
-                  cfGuard.state === GUARD_STATES.LAYER_OFF_WAIT && { opacity: 0.45 },
+                  cfGuard.state === GUARD_STATES.LAYER_OFF_WAIT && {
+                    opacity: 0.45,
+                  },
                 ]}
               >
                 <View style={styles.toggleLabelGroup}>
@@ -672,7 +695,9 @@ const Customize = ({ navigation }) => {
             actions are needed here — all interactions live on the switches. */}
         {cfGuard.state === GUARD_STATES.LAYER_OFF_WAIT && (
           <View style={styles.section}>
-            <Text style={styles.sectionLabel}>Browser Safety — Wait Running</Text>
+            <Text style={styles.sectionLabel}>
+              Browser Safety — Wait Running
+            </Text>
             <Text style={styles.guardStatusText}>
               Double-safe is off. The content filter stays on while your
               Settings Change Lock duration runs. Filter available in{' '}
@@ -688,15 +713,17 @@ const Customize = ({ navigation }) => {
           <View style={styles.section}>
             <Text style={styles.sectionLabel}>Browser Safety — Ready</Text>
             <Text style={styles.guardStatusText}>
-              The wait is done. You can now turn the content filter off. It
-              will stay off for 12 hours, then turn itself back on.
+              The wait is done. You can now turn the content filter off. It will
+              stay off for 12 hours, then turn itself back on.
             </Text>
           </View>
         )}
 
         {cfGuard.state === GUARD_STATES.TEMP_OFF && (
           <View style={styles.section}>
-            <Text style={styles.sectionLabel}>Browser Safety — Temporarily Off</Text>
+            <Text style={styles.sectionLabel}>
+              Browser Safety — Temporarily Off
+            </Text>
             <Text style={styles.guardStatusWarn}>
               Content filter is off. It turns back on automatically in{' '}
               <Text style={styles.guardStatusStrong}>
@@ -738,6 +765,9 @@ const Customize = ({ navigation }) => {
             onSaved={handlePhraseSaved}
           />
         </View>
+
+        {/* ── Accessibility turn-off protection ────────────────────── */}
+        <KeepProtectionSection onSaved={showSaved} />
 
         <Text style={styles.footer}>v1.0 • Minimal Design</Text>
       </KeyboardAwareScrollView>

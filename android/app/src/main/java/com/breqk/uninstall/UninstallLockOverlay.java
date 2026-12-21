@@ -85,6 +85,13 @@ public class UninstallLockOverlay {
             "Keep Break. Tomorrow you'll be glad you stayed.",
     };
 
+    /** The uninstall pause. Other pauses pass their own {@link PauseScreen}. */
+    private static final PauseScreen UNINSTALL_SCREEN = new PauseScreen("[UNINSTALL_WATCH]",
+            MESSAGES, "Keep Break", "Give up and delete Break anyway", PROCEED_SUPPRESS_MS, true);
+
+    // What the current (or last) pause says; set by show().
+    private PauseScreen screen = UNINSTALL_SCREEN;
+
     private final Context context;
     private final Handler mainHandler;
 
@@ -119,18 +126,28 @@ public class UninstallLockOverlay {
      *                       (typically GLOBAL_ACTION_HOME)
      */
     public void show(Runnable onKeepCallback) {
+        show(UNINSTALL_SCREEN, onKeepCallback, null);
+    }
+
+    /**
+     * Same as {@link #show(Runnable)}, with other wording and behaviour.
+     *
+     * @param onProceedCallback fired after the user proceeds and the pause closes, or null
+     */
+    public void show(PauseScreen content, Runnable onKeepCallback, Runnable onProceedCallback) {
         if (isShowing)
             return;
+        screen = content;
 
         long now = System.currentTimeMillis();
 
         if (now < suppressUntilMs) {
-            Log.d(TAG, "[UNINSTALL_WATCH] show() suppressed — user chose to proceed ("
+            Log.d(TAG, screen.logPrefix + " show() suppressed — user chose to proceed ("
                     + (suppressUntilMs - now) + "ms left)");
             return;
         }
         if (now - lastDismissMs < RESHOW_COOLDOWN_MS) {
-            Log.d(TAG, "[UNINSTALL_WATCH] show() blocked by reshow cooldown ("
+            Log.d(TAG, screen.logPrefix + " show() blocked by reshow cooldown ("
                     + (now - lastDismissMs) + "ms < " + RESHOW_COOLDOWN_MS + "ms)");
             return;
         }
@@ -138,9 +155,11 @@ public class UninstallLockOverlay {
         isShowing = true;
 
         mainHandler.post(() -> {
+            // dismiss() may have run first; adding the view now would leave it stuck.
+            if (!isShowing) return;
             WindowManager windowManager = (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
             if (windowManager == null) {
-                Log.e(TAG, "[UNINSTALL_WATCH] WindowManager null — cannot show overlay");
+                Log.e(TAG, screen.logPrefix + " WindowManager null — cannot show overlay");
                 isShowing = false;
                 return;
             }
@@ -175,21 +194,24 @@ public class UninstallLockOverlay {
 
             // Seed the first message immediately.
             messageIndex = 0;
-            messageView.setText(MESSAGES[0]);
+            messageView.setText(content.messages[0]);
+            keepBtn.setText(content.keepLabel);
+            deleteBtn.setText(content.proceedLabel);
+            phraseInput.setContentDescription("Your phrase");
 
             // Always-available escape to the launcher (not gated by the 30s wait).
             // Mirrors the app-intercept overlay: leaving to home tears the overlay
             // down. Pressing the physical Home button reaches the same dismiss
             // path via ReelsInterventionService's non-Settings window-change check.
             homeBtn.setOnClickListener(v -> {
-                Log.i(TAG, "[UNINSTALL_WATCH] 'Return to home' tapped — dismissing and going home");
+                Log.i(TAG, screen.logPrefix + " 'Return to home' tapped — dismissing and going home");
                 dismiss();
                 if (onKeepCallback != null)
                     onKeepCallback.run();
             });
 
             keepBtn.setOnClickListener(v -> {
-                Log.i(TAG, "[UNINSTALL_WATCH] 'Keep Break' tapped — dismissing and going home");
+                Log.i(TAG, screen.logPrefix + " 'Keep Break' tapped — dismissing and going home");
                 dismiss();
                 if (onKeepCallback != null)
                     onKeepCallback.run();
@@ -198,30 +220,32 @@ public class UninstallLockOverlay {
             deleteBtn.setOnClickListener(v -> {
                 // AUTHORITATIVE phrase gate: re-read the toggle + phrase from prefs at
                 // click time (never trust view state). Neither value is logged.
-                if (BreakPrefs.isUninstallPhraseRequired(context)) {
+                if (isPhraseRequired(content)) {
                     String typed = phraseInput.getText() != null
                             ? phraseInput.getText().toString() : "";
                     if (!UninstallPhrase.matches(BreakPrefs.getUninstallPhrase(context), typed)) {
-                        Log.i(TAG, "[UNINSTALL_WATCH] delete blocked — phrase mismatch");
+                        Log.i(TAG, screen.logPrefix + " delete blocked — phrase mismatch");
                         phraseInput.setText("");
                         phraseError.setVisibility(View.VISIBLE);
                         return;
                     }
-                    Log.i(TAG, "[UNINSTALL_WATCH] phrase accepted");
+                    Log.i(TAG, screen.logPrefix + " phrase accepted");
                 }
-                Log.i(TAG, "[UNINSTALL_WATCH] 'delete anyway' tapped — suppressing reshow for "
-                        + PROCEED_SUPPRESS_MS + "ms so the uninstall can proceed");
-                suppressUntilMs = System.currentTimeMillis() + PROCEED_SUPPRESS_MS;
+                Log.i(TAG, screen.logPrefix + " proceed tapped — suppressing reshow for "
+                        + content.proceedSuppressMs + "ms so the user can go on");
+                suppressUntilMs = System.currentTimeMillis() + content.proceedSuppressMs;
                 // Intentionally NOT going home — leave the user on the Settings
                 // uninstall screen so they can complete the deletion.
                 dismiss();
+                if (onProceedCallback != null)
+                    onProceedCallback.run();
             });
 
             try {
                 windowManager.addView(overlayView, params);
-                Log.i(TAG, "[UNINSTALL_WATCH] Lock screen shown (opaque light theme)");
+                Log.i(TAG, screen.logPrefix + " Lock screen shown (opaque light theme)");
             } catch (Exception e) {
-                Log.e(TAG, "[UNINSTALL_WATCH] Failed to add overlay view", e);
+                Log.e(TAG, screen.logPrefix + " Failed to add overlay view", e);
                 isShowing = false;
                 overlayView = null;
                 return;
@@ -238,8 +262,8 @@ public class UninstallLockOverlay {
                 public void run() {
                     if (!isShowing)
                         return;
-                    messageIndex = (messageIndex + 1) % MESSAGES.length;
-                    animateMessageSwap(messageView, MESSAGES[messageIndex]);
+                    messageIndex = (messageIndex + 1) % content.messages.length;
+                    animateMessageSwap(messageView, content.messages[messageIndex]);
                     mainHandler.postDelayed(this, MESSAGE_ROTATE_MS);
                 }
             };
@@ -254,14 +278,18 @@ public class UninstallLockOverlay {
                 // Optional typed-phrase step: evaluated when the wait elapses so a
                 // toggle change made mid-wait is honored. Enforcement still happens
                 // natively in the delete click handler above.
-                if (BreakPrefs.isUninstallPhraseRequired(context)) {
+                if (isPhraseRequired(content)) {
                     phrasePrompt.setVisibility(View.VISIBLE);
                     phraseInput.setVisibility(View.VISIBLE);
                 }
-                Log.d(TAG, "[UNINSTALL_WATCH] Wait elapsed — buttons revealed");
+                Log.d(TAG, screen.logPrefix + " Wait elapsed — buttons revealed");
             };
             mainHandler.postDelayed(revealRunnable, BreakPrefs.UNINSTALL_LOCK_DURATION_MS);
         });
+    }
+
+    private boolean isPhraseRequired(PauseScreen content) {
+        return content.asksForPhrase && BreakPrefs.isUninstallPhraseRequired(context);
     }
 
     /**
@@ -336,9 +364,9 @@ public class UninstallLockOverlay {
             if (windowManager != null && viewToRemove != null) {
                 try {
                     windowManager.removeView(viewToRemove);
-                    Log.d(TAG, "[UNINSTALL_WATCH] Lock screen dismissed");
+                    Log.d(TAG, screen.logPrefix + " Lock screen dismissed");
                 } catch (Exception e) {
-                    Log.w(TAG, "[UNINSTALL_WATCH] removeView failed (already removed?)", e);
+                    Log.w(TAG, screen.logPrefix + " removeView failed (already removed?)", e);
                 }
             }
         });

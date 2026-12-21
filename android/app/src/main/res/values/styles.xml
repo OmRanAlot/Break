@@ -6,4 +6,12 @@
         <item name="android:editTextBackground">@drawable/rn_edit_text_material</item>
     </style>
 
+    <!-- MainActivity. The RN UI is light-only, so the status bar needs dark icons
+         (the default drew white on near-white). windowBackground matches the JS
+         splash (#F8F8F6) so launch and the system bar areas do not flash white. -->
+    <style name="MainActivityTheme" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowBackground">@color/window_background</item>
+    </style>
+
 </resources>

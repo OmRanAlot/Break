@@ -1,5 +1,7 @@
 package com.Break.monitor;
 
+import com.Break.accessibility.AccessibilityGuard;
+import com.Break.accessibility.AccessibilityOffNotice;
 import com.Break.mode.ModeManager;
 import com.Break.prefs.BreakPrefs;
 import com.Break.shortform.budget.ScrollBudgetLogic;
@@ -195,6 +197,8 @@ public class AppUsageMonitor {
     // session (clear allow + timestamps) so the next open re-arms the intercept.
     // 0 = foreground currently known (not in a null streak).
     private long nullForegroundSince = 0L;
+    // Remembers the app on screen while Android reports no changes.
+    private final ForegroundTracker foregroundTracker = new ForegroundTracker();
 
     // ─── Scroll Budget ─────────────────────────────────────────────────────────
     // Configuration (loaded from SharedPreferences via loadScrollBudgetFromPrefs,
@@ -339,6 +343,8 @@ public class AppUsageMonitor {
                         lastModeScheduleCheckTime = tickNow;
                         Log.d(TAG, "[MODE_HEARTBEAT] reconciling scheduled mode state");
                         ModeManager.applyCurrentScheduleState(context);
+                        // Safety net in case the settings observer missed a change.
+                        AccessibilityGuard.check(context, "heartbeat");
                     }
 
                     String foregroundApp = getCurrentForegroundApp();
@@ -445,10 +451,15 @@ public class AppUsageMonitor {
                         String appName = getAppName(foregroundApp);
                         // Read per-app policy directly so the decision is always live, regardless
                         // of whether the in-memory blockedApps cache has been updated yet.
-                        boolean isBlocked = BreakPrefs.isFeatureEnabled(context, foregroundApp,
+                        // [FALLBACK] "Keep protection on": with accessibility off, apps that rely
+                        // on Reels/Shorts blocking pause too, and every pause returns sooner.
+                        boolean isFallback = AccessibilityGuard.isFallbackActive(context);
+                        boolean isInterceptOn = BreakPrefs.isFeatureEnabled(context, foregroundApp,
                                 BreakPrefs.FEATURE_APP_OPEN_INTERCEPT);
+                        boolean isBlocked = FallbackPolicy.shouldPause(isInterceptOn,
+                                isFallback && blocksShortForm(foregroundApp), isFallback);
                         Log.i(TAG, "[INTERCEPT_DECISION] pkg=" + foregroundApp
-                                + " app_open_intercept=" + isBlocked
+                                + " pause=" + isBlocked + " fallback=" + isFallback
                                 + " allowedSession=" + allowedThisSession.contains(foregroundApp));
                         boolean isAllowed = allowedThisSession.contains(foregroundApp);
                         Long lastShown = popupCooldown.get(foregroundApp);
@@ -477,6 +488,11 @@ public class AppUsageMonitor {
                                 lastPopupShownTimestamps.remove(foregroundApp);
                                 Log.d(TAG, "Recorded open time for " + foregroundApp + " at " + now
                                         + " (new session, cleared last popup timestamp)");
+                            } else if (isFallback && foregroundApp.equals(currentForegroundApp)
+                                    && !appOpenTimestamps.containsKey(foregroundApp)) {
+                                // Accessibility went off while this app was already open.
+                                appOpenTimestamps.put(foregroundApp, now);
+                                Log.d(TAG, "[FALLBACK] started for open app " + foregroundApp);
                             }
                         }
 
@@ -501,7 +517,9 @@ public class AppUsageMonitor {
                         // overlay" interval this overlay would use). Suppress this delay overlay
                         // for YouTube so the two surfaces can never stack — the double-fire bug.
                         // Coach OFF → this overlay fires for YouTube exactly like for Instagram.
-                        boolean coachOwnsIntercept = PopupDecision.coachOwnsYouTubeIntercept(
+                        // The coach lives in the accessibility service, so it cannot stand in
+                        // for this overlay during the fallback.
+                        boolean coachOwnsIntercept = !isFallback && PopupDecision.coachOwnsYouTubeIntercept(
                                 foregroundApp, BreakPrefs.isCoachEnabled(context));
                         if (isBlocked && coachOwnsIntercept) {
                             Log.d(TAG, "[COACH_OWNS] typing coach owns " + foregroundApp
@@ -515,8 +533,10 @@ public class AppUsageMonitor {
                             // Normalized so a malformed stored value can't yield a ~0ms interval
                             // (which would re-show the intercept every tick). ONCE_SENTINEL = once per
                             // open.
-                            int effectiveDelayMin = PopupDecision.normalizeDelayMinutes(
-                                    getPerAppPopupDelayMinutes(foregroundApp));
+                            int effectiveDelayMin = FallbackPolicy.intervalMinutes(
+                                    PopupDecision.normalizeDelayMinutes(
+                                            getPerAppPopupDelayMinutes(foregroundApp)),
+                                    isInterceptOn, isFallback);
                             long popupDelayMs = PopupDecision.delayMillis(effectiveDelayMin);
 
                             // Determine if we should show popup (pure logic in PopupDecision):
@@ -759,38 +779,25 @@ public class AppUsageMonitor {
         // Prefer UsageEvents for higher fidelity foreground detection
         try {
             long endTime = System.currentTimeMillis();
-            long startTime = endTime - 60000; // look back 60 seconds to capture last foreground event
-
-            UsageEvents events = usageStatsManager.queryEvents(startTime, endTime);
+            UsageEvents events = usageStatsManager.queryEvents(
+                    foregroundTracker.beginQuery(endTime), endTime);
             UsageEvents.Event event = new UsageEvents.Event();
-            String lastForeground = null;
-            long lastTs = 0;
 
             while (events != null && events.hasNextEvent()) {
                 events.getNextEvent(event);
                 int type = event.getEventType();
-                long ts = event.getTimeStamp();
-                if (ts >= lastTs) {
-                    if (type == UsageEvents.Event.MOVE_TO_FOREGROUND || type == UsageEvents.Event.ACTIVITY_RESUMED) {
-                        // App moved to foreground — record it as the current candidate
-                        lastForeground = event.getPackageName();
-                        lastTs = ts;
-                    } else if (type == UsageEvents.Event.MOVE_TO_BACKGROUND
-                            || type == UsageEvents.Event.ACTIVITY_PAUSED) {
-                        // App moved to background — if it's our current foreground candidate,
-                        // invalidate it. This prevents stale foreground detection when the user
-                        // goes to the home screen, receives a phone call, etc.
-                        if (event.getPackageName().equals(lastForeground)) {
-                            Log.d(TAG, "[FG_DETECT] " + lastForeground + " moved to background at ts=" + ts);
-                            lastForeground = null;
-                            lastTs = ts;
-                        }
-                    }
+                if (type == UsageEvents.Event.MOVE_TO_FOREGROUND || type == UsageEvents.Event.ACTIVITY_RESUMED) {
+                    foregroundTracker.onForeground(event.getPackageName(), event.getTimeStamp());
+                } else if (type == UsageEvents.Event.MOVE_TO_BACKGROUND
+                        || type == UsageEvents.Event.ACTIVITY_PAUSED) {
+                    // Invalidates the app when it leaves the screen: home, a phone call, etc.
+                    foregroundTracker.onBackground(event.getPackageName(), event.getTimeStamp());
                 }
             }
 
+            String lastForeground = foregroundTracker.current();
             if (lastForeground != null) {
-                Log.d(TAG, "UsageEvents detected foreground: " + lastForeground + " at ts=" + lastTs);
+                Log.d(TAG, "UsageEvents detected foreground: " + lastForeground);
                 return lastForeground;
             }
 
@@ -814,6 +821,12 @@ public class AppUsageMonitor {
             Log.e(TAG, "Error getting current foreground app", e);
         }
         return null;
+    }
+
+    /** Whether the app has Reels or Shorts blocking, which needs the accessibility service. */
+    private boolean blocksShortForm(String packageName) {
+        return BreakPrefs.isFeatureEnabled(context, packageName, BreakPrefs.FEATURE_REELS_DETECTION)
+                || BreakPrefs.isFeatureEnabled(context, packageName, BreakPrefs.FEATURE_BLOCK_SHORT_FORM);
     }
 
     // checks if the app is already being handled by an active overlay to prevent
@@ -929,6 +942,8 @@ public class AppUsageMonitor {
                         subtitleText.setVisibility(View.GONE);
                     }
                 }
+                AccessibilityOffNotice.bind(overlayView, context,
+                        () -> removeOverlayAutoDismissed(packageName));
 
                 // Continue button starts disabled; countdown label reflects effective delay
                 continueButton.setEnabled(false);
@@ -1253,12 +1268,9 @@ public class AppUsageMonitor {
     }
 
     private boolean hasUsageStatsPermission() {
-        long currentTime = System.currentTimeMillis();
-        List<UsageStats> stats = usageStatsManager.queryUsageStats(
-                UsageStatsManager.INTERVAL_DAILY,
-                currentTime - 1000 * 60,
-                currentTime);
-        return stats != null && !stats.isEmpty();
+        // Recent usage data can be empty while access is granted (e.g. right after a
+        // reboot), so ask for the permission itself.
+        return ServiceHelper.hasUsageAccess(context);
     }
 
     private void requestUsageStatsPermission() {

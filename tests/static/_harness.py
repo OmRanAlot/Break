@@ -97,7 +97,12 @@ def grep_java(java_src: Path, pattern: str) -> list:
     return matches
 
 
-_JS_SKIP_DIRS = {"node_modules", ".git", "build", ".gradle", "android", ".idea", ".bundle", "__pycache__"}
+# .claude holds other checkouts of this repo (worktrees) and everything-claude-code is a
+# vendored repo; neither is this app's code.
+_JS_SKIP_DIRS = {
+    "node_modules", ".git", "build", ".gradle", "android", ".idea", ".bundle", "__pycache__",
+    ".claude", "everything-claude-code",
+}
 
 
 def grep_js(

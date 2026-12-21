@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Matches the JS splash and Home background (L.bg in home.styles.js). -->
+    <color name="window_background">#F8F8F6</color>
+</resources>

@@ -18,8 +18,21 @@ export const styles = StyleSheet.create({
   screen: { flex: 1 },
   flex: { flex: 1, paddingHorizontal: 26, paddingTop: 22 },
 
-  scrollBody: { paddingBottom: 16 },
-  footer: { paddingTop: 14, paddingBottom: 30 },
+  // Header + progress dots sit outside the scroll view; same gutter as its content.
+  top: { paddingHorizontal: 26, paddingTop: 14, paddingBottom: 14 },
+  // flexGrow + footer marginTop:'auto' pins the CTA to the bottom on short steps,
+  // while long steps (or an open keyboard) simply scroll.
+  scrollBody: { flexGrow: 1, paddingHorizontal: 26, paddingTop: 10 },
+  footer: { marginTop: 'auto', paddingTop: 22, paddingBottom: 24, gap: 6 },
+  hero: { alignItems: 'center', paddingTop: 96 },
+  sectionGap: { marginTop: 26 },
+  errorText: {
+    marginTop: 14,
+    fontSize: 14,
+    lineHeight: 21,
+    fontWeight: '600',
+    color: '#9a3412',
+  },
   footerBordered: {
     paddingTop: 14,
     paddingBottom: 30,
@@ -66,7 +79,7 @@ export const styles = StyleSheet.create({
     color: T.ink,
     marginBottom: 8,
   },
-  p: { fontSize: 14, lineHeight: 21, color: T.body, marginBottom: 6 },
+  p: { fontSize: 15, lineHeight: 22, color: T.body, marginBottom: 14 },
 
   // Apps step
   appList: { marginTop: 14 },
@@ -84,14 +97,15 @@ export const styles = StyleSheet.create({
     paddingVertical: 30,
     paddingHorizontal: 24,
     alignItems: 'center',
-    marginTop: 12,
-    marginBottom: 22,
+    marginTop: 20,
+    marginBottom: 8,
   },
   previewLabel: {
     fontSize: 10,
     fontWeight: '700',
     letterSpacing: 2.5,
-    color: '#6f6c64',
+    color: '#a4a09a',
+    textAlign: 'center',
     textTransform: 'uppercase',
     marginBottom: 14,
   },
@@ -133,6 +147,8 @@ export const styles = StyleSheet.create({
     borderStyle: 'dashed',
     borderColor: T.controlBorder,
   },
+  customOptionActive: { borderStyle: 'solid', borderColor: T.inkDeep },
+  charCount: { fontSize: 13, color: T.label, textAlign: 'right' },
   customOptionText: { fontSize: 15, fontWeight: '500', color: T.label },
   customInput: {
     paddingVertical: 14,
@@ -179,10 +195,10 @@ export const styles = StyleSheet.create({
     backgroundColor: T.tile,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 22,
-    marginHorizontal: 26,
+    marginBottom: 20,
   },
   requiredLabel: { marginBottom: 8, marginHorizontal: 26 },
+  permCount: { marginBottom: 8 },
   permHeadline: { marginHorizontal: 26 },
   permBody: {
     fontSize: 14.5,
@@ -194,8 +210,17 @@ export const styles = StyleSheet.create({
   permReassure: { marginHorizontal: 26 },
 
   // "Not now" secondary action under the deletion-prevention CTA
-  skipLink: { alignItems: 'center', paddingTop: 14 },
-  skipLinkText: { fontSize: 14, fontWeight: '600', color: T.label },
+  // (also used for every other secondary action in the flow)
+  skipLink: { alignItems: 'center', paddingVertical: 13 },
+  skipLinkText: { fontSize: 15, fontWeight: '600', color: T.label },
+
+  toggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 8,
+  },
+  toggleLabel: { flex: 1, fontSize: 16, fontWeight: '500', color: T.ink },
 
   // Done step
   doneCircle: {

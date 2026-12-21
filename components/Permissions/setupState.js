@@ -12,6 +12,7 @@ export const EMPTY_DRAFT = {
   duration: 15,
   reminder: MESSAGE_PRESETS[0],
   deletionProtection: false,
+  keepProtection: false,
 };
 export const parseSetup = raw => {
   const state = typeof raw === 'string' ? JSON.parse(raw) : raw;

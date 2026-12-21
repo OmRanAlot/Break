@@ -19,7 +19,7 @@ import {
 } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { useInstalledApps } from '../managedApps/installedApps';
-import { Monogram } from '../Permissions/onboarding/components';
+import { Monogram, PillButton } from '../Permissions/onboarding/components';
 
 const L = {
   charcoal: '#1A1A1A',
@@ -71,11 +71,12 @@ const ManagedAppsList = ({ appPolicies = {}, onSelect, onSetup }) => {
     <View style={styles.container}>
       <Text style={styles.sectionTitle}>Managed Apps</Text>
       {onSetup && (
-        <TouchableOpacity
-          accessibilityRole="button"
+        <PillButton
+          label="Set up opening pauses"
           onPress={async () => {
             if (starting.current) return;
             starting.current = true;
+            setSetupError('');
             try {
               await onSetup();
             } catch (e) {
@@ -84,9 +85,7 @@ const ManagedAppsList = ({ appPolicies = {}, onSelect, onSetup }) => {
               starting.current = false;
             }
           }}
-        >
-          <Text style={styles.appLabel}>Set up opening pauses</Text>
-        </TouchableOpacity>
+        />
       )}
       {setupError ? <Text accessibilityRole="alert">{setupError}</Text> : null}
       {loading ? (

@@ -28,7 +28,9 @@ jest.mock('react-native-webview', () => {
 // use reanimated directly.
 jest.mock('react-native-reanimated', () => {
   const Animated = require('react-native').Animated;
-  function passthrough(val) { return val; }
+  function passthrough(val) {
+    return val;
+  }
   return {
     __esModule: true,
     default: {
@@ -40,22 +42,22 @@ jest.mock('react-native-reanimated', () => {
       createAnimatedComponent: Animated.createAnimatedComponent,
     },
     // Worklet helpers — used by keyboard-controller internally.
-    useSharedValue: (v) => ({ value: v }),
-    useAnimatedStyle: (fn) => fn(),
+    useSharedValue: v => ({ value: v }),
+    useAnimatedStyle: fn => fn(),
     withTiming: passthrough,
     withSpring: passthrough,
     withDecay: passthrough,
     withRepeat: passthrough,
-    runOnJS: (fn) => fn,
-    runOnUI: (fn) => fn,
+    runOnJS: fn => fn,
+    runOnUI: fn => fn,
     cancelAnimation: () => {},
-    useDerivedValue: (fn) => ({ value: fn() }),
+    useDerivedValue: fn => ({ value: fn() }),
     useAnimatedScrollHandler: () => () => {},
     useAnimatedRef: () => ({ current: null }),
     useAnimatedGestureHandler: () => () => {},
-    interpolate: (v) => v,
+    interpolate: v => v,
     Extrapolate: { CLAMP: 'clamp', EXTEND: 'extend', IDENTITY: 'identity' },
-    Easing: { linear: passthrough, ease: passthrough, in: (e) => e, out: (e) => e },
+    Easing: { linear: passthrough, ease: passthrough, in: e => e, out: e => e },
   };
 });
 
@@ -64,7 +66,8 @@ jest.mock('react-native-keyboard-controller', () => {
   const React = require('react');
   const { View, ScrollView } = require('react-native');
   return {
-    KeyboardProvider: ({ children }) => React.createElement(View, null, children),
+    KeyboardProvider: ({ children }) =>
+      React.createElement(View, null, children),
     KeyboardAwareScrollView: ScrollView,
     KeyboardAvoidingView: View,
   };
@@ -106,6 +109,10 @@ NativeModules.VPNModule = autoNativeModuleMock({
   // JSON-string returning methods must be parseable
   getBlockedApps: '[]',
   getInstalledApps: '[]',
+});
+
+NativeModules.AccessibilityGuardModule = autoNativeModuleMock({
+  getState: { enabled: false, autoTurnOn: false, setupCommand: 'adb shell' },
 });
 
 NativeModules.SettingsModule = autoNativeModuleMock({

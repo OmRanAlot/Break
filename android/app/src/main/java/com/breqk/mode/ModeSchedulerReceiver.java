@@ -1,4 +1,5 @@
 package com.Break.mode;
+import com.Break.monitor.ServiceHelper;
 import com.Break.prefs.BreakPrefs;
 
 /*
@@ -7,6 +8,7 @@ import com.Break.prefs.BreakPrefs;
  * BroadcastReceiver that handles:
  *   1. AlarmManager intents for mode schedule start/end
  *   2. BOOT_COMPLETED — re-registers all mode schedule alarms after reboot
+ *      and restarts background monitoring
  *
  * Logging tag: MODE_SCHED
  * Filter: adb logcat -s MODE_SCHED
@@ -42,6 +44,9 @@ public class ModeSchedulerReceiver extends BroadcastReceiver {
                 // Check if a scheduled mode should be active right now
                 // (e.g., device rebooted at 11pm during Bedtime mode's window)
                 ModeManager.applyCurrentScheduleState(context);
+
+                // Without this, app-open pauses stay off until Break is opened
+                ServiceHelper.startMonitoringIfReady(context, "boot");
                 break;
 
             case AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED:

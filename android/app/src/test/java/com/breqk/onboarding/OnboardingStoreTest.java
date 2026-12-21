@@ -12,7 +12,9 @@ import android.content.pm.PackageInfo;
 import android.os.Process;
 import android.provider.Settings;
 import com.Break.ReelsInterventionService;
+import com.Break.accessibility.AccessibilityGuard;
 import com.Break.lock.SettingsLockManager;
+import com.Break.mode.ModeManager;
 import com.Break.monitor.PopupDecision;
 import com.Break.prefs.BreakPrefs;
 import org.json.JSONArray;
@@ -110,6 +112,50 @@ public class OnboardingStoreTest {
         assertEquals(0, BreakPrefs.getModes(context).getJSONObject("default").getJSONObject("policy_overrides").length());
         assertFalse(BreakPrefs.getModes(context).getJSONObject("bedtime").has("schedule"));
     }
+    /** B23: the seeded "Testing" mode used to switch itself on ~2 min into onboarding. */
+    @Test public void freshInstallSeedsNoModeWithASchedule() throws Exception {
+        OnboardingStore.initialize(context);
+        BreakPrefs.createDefaultModesIfNeeded(context);
+        JSONObject modes = BreakPrefs.getModes(context);
+        for (java.util.Iterator<String> ids = modes.keys(); ids.hasNext();) {
+            String id = ids.next();
+            assertFalse(id + " must not ship with a schedule", modes.getJSONObject(id).has("schedule"));
+        }
+    }
+    /** B23: no schedule may take over (and lock setup out of finishing) before setup is done. */
+    @Test public void schedulesCannotActivateUntilSetupIsComplete() throws Exception {
+        OnboardingStore.initialize(context);
+        BreakPrefs.createDefaultModesIfNeeded(context);
+        scheduleAllDay("study");
+
+        ModeManager.applyCurrentScheduleState(context);
+        ModeManager.handleScheduleStart(context, "study");
+        assertEquals("default", BreakPrefs.getActiveMode(context));
+        assertTrue(BreakPrefs.getBlockedApps(context).isEmpty());
+
+        assertTrue(OnboardingStore.complete(context, draft(true).toString(), catalog).getBoolean("completed"));
+        ModeManager.applyCurrentScheduleState(context);
+        assertEquals("study", BreakPrefs.getActiveMode(context));
+    }
+    /** B23: installs already stuck behind a schedule-driven mode recover on the next app open. */
+    @Test public void scheduledModeAlreadyActiveDuringSetupIsReleased() throws Exception {
+        OnboardingStore.initialize(context);
+        BreakPrefs.createDefaultModesIfNeeded(context);
+        scheduleAllDay("study");
+        ModeManager.activate(context, "study", "schedule");
+
+        ModeManager.applyCurrentScheduleState(context);
+
+        assertEquals("default", BreakPrefs.getActiveMode(context));
+        assertTrue(OnboardingStore.complete(context, draft(true).toString(), catalog).getBoolean("completed"));
+    }
+    private void scheduleAllDay(String modeId) throws Exception {
+        JSONObject modes = BreakPrefs.getModes(context);
+        modes.getJSONObject(modeId).put("schedule", new JSONObject()
+                .put("start_time", "00:00").put("end_time", "23:59")
+                .put("days", new JSONArray(new int[] {0, 1, 2, 3, 4, 5, 6})));
+        BreakPrefs.saveModes(context, modes);
+    }
     @Test public void legacyMigrationPreservesPoliciesAndModes() throws Exception {
         BreakPrefs.get(context).edit().putString(BreakPrefs.KEY_APP_POLICIES, "{\"saved\":{\"reels_detection\":true}}")
                 .putString(BreakPrefs.KEY_MODES, "{\"custom\":{\"name\":\"Mine\"}}").commit();
@@ -188,6 +234,40 @@ public class OnboardingStoreTest {
         BreakPrefs.setUninstallLockEnabled(context, true);
         assertThrows(IllegalStateException.class, () -> OnboardingStore.complete(context, state.toString(), catalog));
         assertTrue(BreakPrefs.isUninstallLockEnabled(context));
+    }
+    @Test public void keepProtectionIsOffUnlessChosen() throws Exception {
+        JSONObject state = draft(true);
+        assertFalse(state.getBoolean("keepProtection"));
+        OnboardingStore.complete(context, state.toString(), catalog);
+        assertFalse(AccessibilityGuard.isEnabled(context));
+    }
+    @Test public void chosenKeepProtectionTurnsOnOnlyAfterActivation() throws Exception {
+        JSONObject state = draft(true).put("keepProtection", true);
+        context.rejectStart = true;
+        assertThrows(IllegalStateException.class, () -> OnboardingStore.complete(context, state.toString(), catalog));
+        assertFalse(AccessibilityGuard.isEnabled(context));
+        assertTrue("draft kept", OnboardingStore.read(context).getBoolean("keepProtection"));
+        context.rejectStart = false;
+        OnboardingStore.complete(context, state.toString(), catalog);
+        assertTrue(AccessibilityGuard.isEnabled(context));
+        assertNotNull(BreakPrefs.get(context).getString(BreakPrefs.KEY_ACC_GUARD_CONSENT_VERSION, null));
+    }
+    @Test public void draftsSavedBeforeKeepProtectionStillWork() throws Exception {
+        JSONObject old = draft(true);
+        old.remove("keepProtection");
+        BreakPrefs.get(context).edit().putString(BreakPrefs.KEY_ONBOARDING_STATE, old.toString()).commit();
+        assertTrue(OnboardingStore.complete(context, old.toString(), catalog).getBoolean("completed"));
+        assertFalse(AccessibilityGuard.isEnabled(context));
+    }
+    @Test public void setupCannotSilentlyRemoveKeepProtection() throws Exception {
+        JSONObject state = draft(true);
+        AccessibilityGuard.setEnabled(context, true);
+        assertThrows(IllegalStateException.class, () -> OnboardingStore.complete(context, state.toString(), catalog));
+        assertTrue(AccessibilityGuard.isEnabled(context));
+    }
+    @Test public void keepProtectionNeedsApps() throws Exception {
+        JSONObject state = draft(false).put("keepProtection", true);
+        assertThrows(IllegalArgumentException.class, () -> OnboardingStore.complete(context, state.toString(), catalog));
     }
     @Test public void invalidDurationReminderAndPackageAreRejected() throws Exception {
         JSONObject state = draft(true).put("duration", 0);

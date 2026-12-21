@@ -61,6 +61,33 @@ function mergeBooleanPolicy(target, policy) {
 }
 
 /**
+ * The policy in force for one app: base settings with the active mode's overrides
+ * on top. Mirrors BreakPrefs.isFeatureEnabled, so screens show what native does:
+ * the mode's own `enabled` switch decides when it has one; otherwise the features
+ * the mode sets are live even if the app is switched off in the base settings,
+ * and the remaining base features stay off with that switch.
+ * @param {Record<string, unknown>} [base]
+ * @param {Record<string, unknown>} [overrides]
+ * @returns {Record<string, unknown>} new object
+ */
+export function resolveAppPolicy(base = {}, overrides = {}) {
+  const isBaseOnly =
+    Object.keys(overrides).length === 0 ||
+    typeof overrides.enabled === 'boolean' ||
+    base.enabled !== false;
+  if (isBaseOnly) {
+    return { ...base, ...overrides };
+  }
+  const switchedOffBase = Object.fromEntries(
+    Object.entries(base).map(([key, value]) => [
+      key,
+      typeof value === 'boolean' ? false : value,
+    ]),
+  );
+  return { ...switchedOffBase, ...overrides, enabled: true };
+}
+
+/**
  * No active mode: merge the app's policy into base app_policies — the layer
  * native enforcement and AppDetail's load both read in that state.
  * @param {string} packageName

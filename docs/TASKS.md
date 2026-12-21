@@ -1,5 +1,5 @@
 # TASKS.md — Break Launch Playbook
-> **Last updated:** 2026-06-18  
+> **Last updated:** 2026-12-20  
 > **Purpose:** Single source of truth for all tasks, architecture, and known issues. Read this first before making any changes.
 
 ---
@@ -22,11 +22,69 @@
 
 ### 🔴 P0 — Launch Blockers (Must fix before any public release)
 
+- [x] **B28: Pauses stopped after a reboot or a service restart until Break was opened** ✅ 2026-12-20
+  - Files: `mode/ModeSchedulerReceiver.java`, `service/BreakVpnService.java`, `monitor/ServiceHelper.java`, `monitor/AppUsageMonitor.java`; tests `MonitoringRestartTest`
+  - Root cause: `BOOT_COMPLETED` only re-registered alarms, and the service returned early on the null intent Android sends when it restarts it.
+  - Fix: both start monitoring when it is switched on and permissions are granted. Usage access is now read from AppOps, because usage data can be empty right after a reboot.
+
+- [x] **"Keep protection on": switching accessibility off is no longer a quick bypass (phases 0–2)** ✅ 2026-12-20
+  - Plan: `.claude/plan/accessibility-turn-off-protection.md`
+  - Files: `accessibility/AccessibilityGuard.java` (+ `Policy`, `Restorer`, `GuardNotifier`, `AccessibilityStatus`), `bridge/AccessibilityGuardModule.java`, `components/Customize/KeepProtection*.js`, `components/Permissions/KeepProtectionExit.js`
+  - Opt-in, off by default. Break turns its accessibility service back on after `adb shell pm grant com.Break android.permission.WRITE_SECURE_SETTINGS`; without that it sends a reminder. Max 3 turn-ons in 10 minutes. Other apps' services are kept.
+  - Way out: 5-minute pause, in Customize or on the repair screen.
+  - Also fixed: the pause popup's two explanation lines were invisible (also in deletion prevention).
+
+- [x] **"Keep protection on", phases 3–5: settings-page pause, pauses while off, onboarding choice, privacy copy** ✅ 2026-12-20
+  - Files: `accessibility/AccessibilityPagePause.java`, `AccessibilityPageDetector.java`, `AccessibilityOffNotice.java`, `monitor/FallbackPolicy.java`, `uninstall/PauseScreen.java`, `onboarding/OnboardingStore.java`, `components/Permissions/PermissionsScreen.js`
+  - Break's page in Android's accessibility settings shows the 60-second pause (and the phrase, if set). It never shows right after turning the service on. With the ADB setup done, its button opens the 5-minute way out in Break.
+  - While accessibility is off, apps with a pause or Reels/Shorts blocking pause on every open and at least every 5 minutes. Free break, modes and switched-off apps are respected.
+  - Monitoring now also starts when Break opens on the repair screen; before, only Home started it.
+  - Privacy copy said "no data read" and "no network connection"; both were wrong and are corrected.
+
+- [x] **B29: Staying in one app for over a minute counted as leaving and reopening it** ✅ 2026-12-20
+  - Files: `monitor/ForegroundTracker.java` (new), `monitor/AppUsageMonitor.java`; tests `ForegroundTrackerTest`
+  - Symptom: the opening pause could return after about a minute, even when set to "once per open" or "every 10 minutes".
+  - Root cause: the app on screen was worked out from the last 60 seconds of Android's app-switch events. With no switches it became unknown, which ended the session.
+  - Fix: keep the last known app until an event changes it.
+
 - [x] **B16: Overnight modes never switch back to default** ✅ 2026-06-28
   - Files: `android/app/src/main/java/com/breqk/mode/ModeManager.java`, `bridge/SettingsModule.java`
   - Symptom: Bedtime (22:00–07:00) auto-activated at night but never deactivated in the morning — stuck on, no fallback to default.
   - Root cause: `registerScheduleAlarms` applied `if (endMillis <= startMillis) endMillis += 24h` after `getNextAlarmTime()` already returned the next future time. When START fired and re-registered, START→tomorrow 22:00, END→tomorrow 07:00, then the adjustment pushed END to the *day after* — so the END alarm never fired the next morning. Compounded by `SettingsModule.saveModes` never re-registering alarms (schedule edits only applied after reboot).
   - Fix applied: removed the overnight adjustment (register START/END as independent next-future occurrences); `saveModes` now calls `ModeManager.reregisterAllAlarms`. Added a `Testing` mode + editor "Quick test" button to arm a near-future window for verifying the switch-on/switch-back cycle. Added disableable mode notifications (global `mode_notifs_enabled` toggle + per-mode persistent "active" badge).
+
+- [x] **B23: New users could not finish onboarding** ✅ 2026-12-19
+  - Files: `prefs/BreakPrefs.java`, `mode/ModeManager.java`, `onboarding/OnboardingStore.java`; tests `OnboardingStoreTest`
+  - Symptom: ~2 min after first launch, "Finish setup" / "Activate pauses" failed with "Switch to Default mode before activating setup", and Instagram was blocked before the user had chosen anything.
+  - Root cause: the seeded "Testing" mode shipped with a daily schedule starting 2 min after install. It activated mid-setup, and setup only completes in Default mode.
+  - Fix: fresh installs seed no schedules; schedules cannot activate while setup is pending (`OnboardingStore.isSetupPending`), and one already active is released.
+
+- [x] **B24: An app's "Enable" switch did not stop its interventions** ✅ 2026-12-19
+  - Files: `prefs/BreakPrefs.java` (`isFeatureEnabled`), `components/shared/activeModeSettings.js` (`resolveAppPolicy`), Home, AppDetail, ModesScreen; tests `BreakPrefsMasterSwitchTest`, `resolveAppPolicy.test.js`
+  - Symptom: with Enable off, YouTube still showed the pause. In Study mode Home listed Instagram as "Off" while it was being paused.
+  - Root cause: native never read the `enabled` key.
+  - Rule (native and JS must agree): the mode's own `enabled` decides when present; otherwise features the mode sets win, and base features need base `enabled` not false.
+
+- [x] **B25: Crash when reopening Break after Android reclaimed it in the background** ✅ 2026-12-19
+  - Files: `MainActivity.java`
+  - Root cause: react-native-screens cannot restore fragments; `onCreate` passed `savedInstanceState` through.
+  - Fix: `super.onCreate(null)`. On a restore the old launch link is dropped too.
+  - Reproduce: open Break, go to the launcher, `adb shell run-as com.Break kill -9 <pid>`, tap the icon.
+
+- [x] **B26: Screen time over-counted, then dropped** ✅ 2026-12-19
+  - Files: `monitor/ForegroundTimeCalculator.java` (new, pure Java), `monitor/ScreenTimeTracker.java`; tests `ForegroundTimeCalculatorTest`
+  - Symptom: Home went from 1h59m to 1h11m in 12 minutes; Instagram from 55m to 1m.
+  - Root cause: a visit ended by the screen turning off may record only ACTIVITY_STOPPED. Only PAUSED was handled, so the visit kept growing and was discarded at the next open.
+
+- [x] **B27: Deep link, browser and Reflections faults** ✅ 2026-12-19
+  - `Break://browser/<unknown>` crashed the app (any web page could send it) → message screen.
+  - The launch link replayed after setup/repair, so "Go to Home" opened the Browser → `components/shared/launchLink.js` uses it once.
+  - Cold start from a widget link had no Home behind the Browser → `initialRouteName` in the linking config.
+  - The "no Shorts" browser showed Shorts: the CSS targeted desktop YouTube, phones get m.youtube.com → mobile selectors in `injections.js`.
+  - Leaving a saved reflection threw "destroy is not a function" (`useEffect(load)` returned a promise).
+
+- [x] **Onboarding UI pass** ✅ 2026-12-19
+  - Side padding, readable status bar, AA-contrast text, pinned buttons, permission counter and reassurance card, Usage Access opens Break's own page, Home setup button and Usage Access prompt.
 
 - [x] **B21: YouTube "Time is up!" overlay flickered away ~100 ms after showing** ✅ 2026-12-15
   - Files: `ReelsInterventionService.java`, `shortform/detection/YouTubeShortsRules.java`; tests in `YouTubeShortsRulesTest.exitVerdict_*`

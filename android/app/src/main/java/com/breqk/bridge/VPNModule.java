@@ -1,5 +1,6 @@
 package com.Break.bridge;
 
+import com.Break.accessibility.AccessibilityStatus;
 import com.Break.monitor.AppUsageMonitor;
 import com.Break.monitor.ServiceHelper;
 import com.Break.monitor.ScreenTimeTracker;
@@ -202,11 +203,23 @@ public class VPNModule extends ReactContextBaseJavaModule {
         }
     }
 
+    /**
+     * Opens Break's own Usage Access page so the user does not have to find it in the
+     * full app list. Phones that do not support the per-app page get the list.
+     */
     @ReactMethod
     public void openUsageAccessSettings() {
-        Intent intent = new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS);
-        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        reactContext.startActivity(intent);
+        Intent list = new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+                .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        Intent ownPage = new Intent(list)
+                .setData(android.net.Uri.fromParts("package", reactContext.getPackageName(), null));
+        try {
+            reactContext.startActivity(ownPage);
+            Log.d(TAG, "openUsageAccessSettings — opened per-app page");
+        } catch (android.content.ActivityNotFoundException e) {
+            Log.w(TAG, "openUsageAccessSettings — no per-app page, opening the list");
+            reactContext.startActivity(list);
+        }
     }
 
     /**
@@ -573,25 +586,8 @@ public class VPNModule extends ReactContextBaseJavaModule {
         WritableMap result = Arguments.createMap();
         result.putBoolean("overlay", Settings.canDrawOverlays(reactContext));
         result.putBoolean("usage", hasUsageAccessPermission());
-        result.putBoolean("accessibility", isAccessibilityServiceEnabled());
+        result.putBoolean("accessibility", AccessibilityStatus.isEnabled(reactContext));
         promise.resolve(result);
-    }
-
-    /**
-     * Returns true if the app's accessibility service is enabled in system
-     * settings. Matches on the package name so it stays correct regardless of
-     * the concrete service class name.
-     */
-    private boolean isAccessibilityServiceEnabled() {
-        try {
-            String enabled = Settings.Secure.getString(
-                    reactContext.getContentResolver(),
-                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-            return enabled != null && enabled.contains(reactContext.getPackageName());
-        } catch (Exception e) {
-            Log.w(TAG, "isAccessibilityServiceEnabled failed: " + e.getMessage());
-            return false;
-        }
     }
 
     /**
