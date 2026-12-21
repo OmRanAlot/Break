@@ -92,3 +92,13 @@ AGENTS.md
 # tests/
 
 # claude --resume 77c3730e-1e92-425b-8cd9-cb5d13c4bb64 
+
+android/gradle.properties
+android/app/*.keystore
+C:\Users\omran\code\DoomScrollStopper\android\gradle.properties
+android\gradle.properties
+.gradle-user/
+
+# Pre-built JS bundle must never ship in src/main/assets: debug APKs fall back
+# to it when Metro is unreachable and silently run stale JS (see test_085).
+android/app/src/main/assets/index.android.bundle

@@ -1,10 +1,12 @@
 package com.Break.bridge;
+import com.Break.accessibility.AccessibilityStatus;
 import com.Break.prefs.BreakPrefs;
 import com.Break.mode.ModeManager;
 import com.Break.widget.BreakWidgetProvider;
 import com.Break.monitor.AppUsageMonitor;
 import com.Break.lock.ContentFilterGuard;
 import com.Break.lock.SettingsLockManager;
+import com.Break.uninstall.PhraseDisableGate;
 
 /*
  * SettingsModule
@@ -65,6 +67,39 @@ public class SettingsModule extends ReactContextBaseJavaModule {
     @Override
     public String getName() {
         return "SettingsModule";
+    }
+
+    @ReactMethod
+    public void getInstalledSupportedApps(ReadableArray catalog, Promise promise) {
+        try {
+            promise.resolve(com.Break.onboarding.OnboardingStore.installed(reactContext,
+                    new org.json.JSONArray(catalog.toArrayList())).toString());
+        } catch (Exception e) { promise.reject("APP_LOOKUP_FAILED", "Could not check installed apps. Please retry.", e); }
+    }
+
+    @ReactMethod
+    public void getOnboardingState(Promise promise) {
+        try { promise.resolve(com.Break.onboarding.OnboardingStore.read(reactContext).toString()); }
+        catch (Exception e) { promise.reject("SETUP_READ_FAILED", e.getMessage(), e); }
+    }
+
+    @ReactMethod
+    public void saveOnboardingDraft(String json, Promise promise) {
+        try { promise.resolve(com.Break.onboarding.OnboardingStore.saveDraft(reactContext, json).toString()); }
+        catch (Exception e) { promise.reject("SETUP_SAVE_FAILED", e.getMessage(), e); }
+    }
+
+    @ReactMethod
+    public void beginAppSetup(Promise promise) {
+        try { promise.resolve(com.Break.onboarding.OnboardingStore.beginAppSetup(reactContext).toString()); }
+        catch (Exception e) { promise.reject("SETUP_BEGIN_FAILED", e.getMessage(), e); }
+    }
+
+    @ReactMethod
+    public void completeOnboarding(String json, ReadableArray catalog, Promise promise) {
+        try { promise.resolve(com.Break.onboarding.OnboardingStore.complete(reactContext, json,
+                    new org.json.JSONArray(catalog.toArrayList())).toString()); }
+        catch (Exception e) { promise.reject("SETUP_ACTIVATION_FAILED", e.getMessage(), e); }
     }
 
     @ReactMethod
@@ -171,13 +206,15 @@ public class SettingsModule extends ReactContextBaseJavaModule {
      * Persists scroll budget configuration to SharedPreferences.
      * Read by AppUsageMonitor.loadScrollBudgetFromPrefs() on service start.
      *
-     * @param allowanceMinutes Minutes of scroll allowed per window (clamped 1–30)
-     * @param windowMinutes    Window duration in minutes (clamped 15–120)
+     * @param allowanceMinutes Minutes of scroll allowed per window (clamped 0–30; 0 = block immediately)
+     * @param windowMinutes    Window duration in minutes (clamped 15–240)
      */
     @ReactMethod
     public void saveScrollBudget(int allowanceMinutes, int windowMinutes) {
-        int clampedAllowance = Math.max(1, Math.min(30, allowanceMinutes));
-        int clampedWindow = Math.max(15, Math.min(120, windowMinutes));
+        // Shared bounds (BreakPrefs) — must match the Customize steppers or the
+        // saved value snaps back on reload.
+        int clampedAllowance = BreakPrefs.clampScrollAllowance(allowanceMinutes);
+        int clampedWindow = BreakPrefs.clampScrollWindow(windowMinutes);
         Log.d(TAG, "[SAVE] saveScrollBudget allowance=" + clampedAllowance + "min window="
                 + clampedWindow + "min");
         if (!BreakPrefs.assertBaseSettingsEditable(reactContext, "saveScrollBudget")) return;
@@ -279,6 +316,144 @@ public class SettingsModule extends ReactContextBaseJavaModule {
         boolean enabled = BreakPrefs.isUninstallLockEnabled(reactContext);
         Log.d(TAG, "[GET] uninstall_lock_enabled=" + enabled);
         callback.invoke(enabled);
+    }
+
+    /**
+     * Reads the typed-phrase deletion safeguard: [toggle, phrase]. Phrase is
+     * returned to JS only so the user can edit it in Customize; it is NEVER logged.
+     */
+    @ReactMethod
+    public void getUninstallPhraseConfig(com.facebook.react.bridge.Callback callback) {
+        Log.d(TAG, "[GET] getUninstallPhraseConfig called");
+        callback.invoke(
+                BreakPrefs.getUninstallPhraseToggle(reactContext),
+                BreakPrefs.getUninstallPhrase(reactContext));
+    }
+
+    /**
+     * Saves the configured phrase (trimmed). Rejects blank values or attempts to
+     * change the phrase while the requirement is on (CHANGE_LOCKED). The phrase
+     * is never logged.
+     */
+    @ReactMethod
+    public void saveUninstallPhrase(String phrase, Promise promise) {
+        if (BreakPrefs.isUninstallPhraseChangeLocked(reactContext)) {
+            Log.d(TAG, "[SAVE] saveUninstallPhrase blocked — CHANGE_LOCKED");
+            promise.reject("CHANGE_LOCKED", "Use changeUninstallPhrase while requirement is on");
+            return;
+        }
+        boolean saved = BreakPrefs.setUninstallPhrase(reactContext, phrase);
+        Log.d(TAG, "[SAVE] saveUninstallPhrase saved=" + saved);
+        if (saved) {
+            promise.resolve(true);
+        } else {
+            promise.reject("EMPTY_PHRASE", "Phrase must not be blank");
+        }
+    }
+
+    /**
+     * Turns the phrase requirement ON. Rejected when no non-blank phrase is
+     * stored. Turning it OFF is not possible here — see
+     * requestUninstallPhraseDisable / confirmUninstallPhraseDisable.
+     */
+    @ReactMethod
+    public void enableUninstallPhrase(Promise promise) {
+        boolean ok = BreakPrefs.enableUninstallPhrase(reactContext);
+        Log.d(TAG, "[SAVE] enableUninstallPhrase ok=" + ok);
+        if (ok) {
+            promise.resolve(true);
+        } else {
+            promise.reject("EMPTY_PHRASE", "Set a non-blank phrase before enabling");
+        }
+    }
+
+    /**
+     * Builds {state: none|waiting|ready, readyAt, expiresAt} for a request time.
+     * Shared by both the disable and change flows.
+     */
+    private WritableMap phraseGateStatus(long requestAt) {
+        PhraseDisableGate.State s = PhraseDisableGate.stateOf(requestAt, System.currentTimeMillis());
+        WritableMap map = Arguments.createMap();
+        map.putString("state", s.name().toLowerCase());
+        map.putDouble("readyAt", requestAt == 0L ? 0 : PhraseDisableGate.readyAt(requestAt));
+        map.putDouble("expiresAt", requestAt == 0L ? 0 : PhraseDisableGate.expiresAt(requestAt));
+        return map;
+    }
+
+    /**
+     * First "turn off" attempt: starts the 1-hour wait (idempotent while a
+     * request is live) and returns its status. Does NOT turn anything off.
+     */
+    @ReactMethod
+    public void requestUninstallPhraseDisable(Promise promise) {
+        long at = BreakPrefs.requestUninstallPhraseDisable(reactContext);
+        Log.d(TAG, "[SAVE] requestUninstallPhraseDisable");
+        promise.resolve(phraseGateStatus(at));
+    }
+
+    /** Current disable-request status (state "none" when no live request). */
+    @ReactMethod
+    public void getUninstallPhraseDisableStatus(Promise promise) {
+        promise.resolve(phraseGateStatus(BreakPrefs.getUninstallPhraseDisableRequestAt(reactContext)));
+    }
+
+    /** Turns the requirement off — only succeeds inside the 15-minute READY window. */
+    @ReactMethod
+    public void confirmUninstallPhraseDisable(Promise promise) {
+        boolean ok = BreakPrefs.confirmUninstallPhraseDisable(reactContext);
+        Log.d(TAG, "[SAVE] confirmUninstallPhraseDisable ok=" + ok);
+        if (ok) {
+            promise.resolve(true);
+        } else {
+            promise.reject("NOT_READY", "Disable window is not open");
+        }
+    }
+
+    // ── Phrase change gate ────────────────────────────────────────────────────
+
+    /**
+     * First "change phrase" attempt: starts the 1-hour wait (idempotent while a
+     * request is live) and returns its status. Does NOT change anything.
+     */
+    @ReactMethod
+    public void requestUninstallPhraseChange(Promise promise) {
+        long at = BreakPrefs.requestUninstallPhraseChange(reactContext);
+        Log.d(TAG, "[SAVE] requestUninstallPhraseChange");
+        promise.resolve(phraseGateStatus(at));
+    }
+
+    /** Current change-request status (state "none" when no live request). */
+    @ReactMethod
+    public void getUninstallPhraseChangeStatus(Promise promise) {
+        promise.resolve(phraseGateStatus(BreakPrefs.getUninstallPhraseChangeRequestAt(reactContext)));
+    }
+
+    /**
+     * Atomically replaces the phrase. Only succeeds inside the 15-minute READY window
+     * AND when {@code current} matches the stored phrase. Neither phrase is logged.
+     * Rejects with NOT_READY, WRONG_CURRENT, BLANK, or SAME on failure.
+     */
+    @ReactMethod
+    public void changeUninstallPhrase(String current, String next, Promise promise) {
+        BreakPrefs.ChangeResult result = BreakPrefs.changeUninstallPhrase(reactContext, current, next);
+        Log.d(TAG, "[SAVE] changeUninstallPhrase result=" + result.name());
+        switch (result) {
+            case OK:
+                promise.resolve(true);
+                break;
+            case NOT_READY:
+                promise.reject("NOT_READY", "Change window is not open");
+                break;
+            case WRONG_CURRENT:
+                promise.reject("WRONG_CURRENT", "Current phrase does not match");
+                break;
+            case BLANK:
+                promise.reject("BLANK", "New phrase must not be blank");
+                break;
+            case SAME:
+                promise.reject("SAME", "New phrase is the same as the current phrase");
+                break;
+        }
     }
 
     @ReactMethod
@@ -529,8 +704,8 @@ public class SettingsModule extends ReactContextBaseJavaModule {
 
     /**
      * Returns the guard state as a JSON string:
-     * { doubleSafeEnabled, filterEnabled, state, pendingDisableAt, readyAt,
-     *   confirmWindowMs, confirmEndsAt, now }.
+     * { doubleSafeEnabled, filterEnabled, state, layerOffAt, readyAt,
+     *   autoOnAt, now }.
      */
     @ReactMethod
     public void getContentFilterGuardState(Callback callback) {
@@ -540,8 +715,13 @@ public class SettingsModule extends ReactContextBaseJavaModule {
     }
 
     /**
-     * Enables/disables the double-safe guard. Rejects turning it OFF while a
-     * pending disable is in flight (that would shortcut the wait).
+     * Enables or disables the Double-safe guard.
+     *
+     * Enabling: always instant if the filter is currently on. Clears any pending
+     *   wait and returns to PROTECTED.
+     *
+     * Disabling: only valid from PROTECTED. Immediately starts the lock-duration
+     *   wait (filter stays ON). Refused from LAYER_OFF_WAIT/LAYER_OFF_READY.
      */
     @ReactMethod
     public void setContentFilterDoubleSafe(boolean enabled, Promise promise) {
@@ -550,40 +730,39 @@ public class SettingsModule extends ReactContextBaseJavaModule {
         if (ok) {
             promise.resolve(true);
         } else {
-            promise.reject("CF_GUARD_REFUSED",
-                    "Cannot turn off double-safe while a disable is pending");
+            String reason = enabled
+                    ? "Cannot enable double-safe while the filter is off"
+                    : "Cannot start a new wait — already in LAYER_OFF_WAIT or LAYER_OFF_READY";
+            promise.reject("CF_GUARD_REFUSED", reason);
         }
     }
 
-    /** Step 1: request the disable. Starts the full-duration wait; filter stays ON. */
+    /**
+     * @deprecated No longer called by JS. The old two-step requestDisable path
+     *   is replaced by setContentFilterDoubleSafe(false). Kept as a safe stub.
+     */
     @ReactMethod
     public void requestContentFilterDisable(Promise promise) {
-        boolean ok = ContentFilterGuard.requestDisable(reactContext);
-        Log.d(TAG, "[CF_GUARD] requestContentFilterDisable ok=" + ok);
-        if (ok) {
-            promise.resolve(true);
-        } else {
-            promise.reject("CF_GUARD_REFUSED", "Disable request not valid in current state");
-        }
+        Log.w(TAG, "[CF_GUARD] requestContentFilterDisable is deprecated — use setContentFilterDoubleSafe(false)");
+        promise.reject("CF_GUARD_DEPRECATED", "Use setContentFilterDoubleSafe(false) instead");
     }
 
-    /** Step 2: confirm the disable inside the confirm window. Flips the filter off. */
+    /**
+     * @deprecated No longer called by JS. The old confirm-window step is removed.
+     *   Kept as a safe stub.
+     */
     @ReactMethod
     public void confirmContentFilterDisable(Promise promise) {
-        boolean ok = ContentFilterGuard.confirmDisable(reactContext);
-        Log.d(TAG, "[CF_GUARD] confirmContentFilterDisable ok=" + ok);
-        if (ok) {
-            promise.resolve(true);
-        } else {
-            promise.reject("CF_GUARD_REFUSED", "Confirm not valid in current state");
-        }
+        Log.w(TAG, "[CF_GUARD] confirmContentFilterDisable is deprecated — confirm window removed");
+        promise.reject("CF_GUARD_DEPRECATED", "Confirm window no longer exists");
     }
 
-    /** Cancels an in-flight pending disable (always allowed). */
+    /**
+     * @deprecated No longer called by JS. Kept as a safe stub.
+     */
     @ReactMethod
     public void cancelContentFilterDisable(Promise promise) {
-        ContentFilterGuard.cancelDisable(reactContext);
-        Log.d(TAG, "[CF_GUARD] cancelContentFilterDisable");
+        Log.w(TAG, "[CF_GUARD] cancelContentFilterDisable is deprecated");
         promise.resolve(true);
     }
 
@@ -617,7 +796,15 @@ public class SettingsModule extends ReactContextBaseJavaModule {
             JSONObject parsed = new JSONObject(jsonString);
             BreakPrefs.saveModes(reactContext, parsed);
             ModeManager.onModesSaved(reactContext, oldModes);
-            Log.d(TAG, "[MODE] saveModes saved");
+
+            // Home-screen edits now write into the ACTIVE mode's policy_overrides
+            // via this call. onModesSaved only reconciles schedules, so re-derive
+            // the effective blocked_apps set and push it to the live monitor —
+            // otherwise an edit to the active mode would need an app restart to
+            // take effect. (Activation already syncs; a pure edit-in-place did not.)
+            BreakPrefs.syncBlockedAppsFromPolicies(reactContext);
+            BreakPrefs.dispatchBlockedAppsReload(reactContext);
+            Log.d(TAG, "[MODE] saveModes saved + blocked_apps resynced");
         } catch (Exception e) {
             Log.e(TAG, "[MODE] saveModes error: " + e.getMessage());
         }
@@ -712,30 +899,57 @@ public class SettingsModule extends ReactContextBaseJavaModule {
         }
     }
 
+    /** Reads the global mode-notifications toggle (default true). */
+    @ReactMethod
+    public void getModeNotifsEnabled(Callback callback) {
+        boolean enabled = BreakPrefs.isModeNotifsEnabled(reactContext);
+        Log.d(TAG, "[MODE] getModeNotifsEnabled → " + enabled);
+        callback.invoke(enabled);
+    }
+
+    /** Sets the global mode-notifications toggle. */
+    @ReactMethod
+    public void setModeNotifsEnabled(boolean enabled) {
+        Log.d(TAG, "[MODE] setModeNotifsEnabled=" + enabled);
+        BreakPrefs.setModeNotifsEnabled(reactContext, enabled);
+    }
+
     // ═══════════════════════════════════════════════════════════════════════════
     // Browser content filter methods
     // ═══════════════════════════════════════════════════════════════════════════
 
     /**
      * Enables or disables the browser content filter.
-     * ReelsInterventionService checks this pref on browser accessibility events.
+     *
+     * Enabling: always allowed. Clears any auto-on timer and stale wait state.
+     *
+     * Disabling: only allowed when isDirectDisableAllowed() — i.e. the guard is
+     *   off entirely (GUARD_OFF) or the lock-duration wait is complete
+     *   (LAYER_OFF_READY). If coming from LAYER_OFF_READY, stamps the 12h
+     *   auto-on timer via ContentFilterGuard.onFilterDisabled().
+     *   Refused while Double-safe is on (PROTECTED) or during the wait
+     *   (LAYER_OFF_WAIT) — JS shows explanation modals for those cases.
      */
     @ReactMethod
     public void saveContentFilterEnabled(boolean enabled, Promise promise) {
         Log.d(TAG, "[FILTER] saveContentFilterEnabled=" + enabled);
         try {
-            // Defense in depth: while the double-safe guard is on, a DIRECT
-            // disable is refused — the only path off is the two-step guard flow
-            // (requestContentFilterDisable → confirmContentFilterDisable).
-            if (!enabled && !ContentFilterGuard.isDirectDisableAllowed(reactContext)) {
-                Log.w(TAG, "[FILTER] direct disable refused — double-safe guard is on");
-                promise.reject("CF_GUARD_REFUSED",
-                        "Double-safe is on: disable via the two-step flow");
-                return;
-            }
-            BreakPrefs.setContentFilterEnabled(reactContext, enabled);
-            // Re-enabling instantly discards any pending two-step disable.
-            if (enabled) {
+            if (!enabled) {
+                if (!ContentFilterGuard.isDirectDisableAllowed(reactContext)) {
+                    String state = ContentFilterGuard.getState(reactContext);
+                    Log.w(TAG, "[FILTER] disable refused — state=" + state);
+                    promise.reject("CF_GUARD_REFUSED",
+                            "Filter cannot be disabled in state: " + state);
+                    return;
+                }
+                // Coming from LAYER_OFF_READY: stamp the 12h auto-on timer.
+                String state = ContentFilterGuard.getState(reactContext);
+                BreakPrefs.setContentFilterEnabled(reactContext, false);
+                if (ContentFilterGuard.STATE_LAYER_OFF_READY.equals(state)) {
+                    ContentFilterGuard.onFilterDisabled(reactContext);
+                }
+            } else {
+                BreakPrefs.setContentFilterEnabled(reactContext, true);
                 ContentFilterGuard.onFilterEnabled(reactContext);
             }
             promise.resolve(null);
@@ -762,18 +976,9 @@ public class SettingsModule extends ReactContextBaseJavaModule {
      */
     @ReactMethod
     public void isContentFilterServiceEnabled(Callback callback) {
-        try {
-            String enabled = Settings.Secure.getString(
-                    reactContext.getContentResolver(),
-                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-            boolean active = enabled != null &&
-                    enabled.contains("com.Break/com.Break.ReelsInterventionService");
-            Log.d(TAG, "[FILTER] accessibilityServiceEnabled=" + active);
-            callback.invoke(active);
-        } catch (Exception e) {
-            Log.e(TAG, "[FILTER] isContentFilterServiceEnabled error: " + e.getMessage());
-            callback.invoke(false);
-        }
+        boolean active = AccessibilityStatus.isEnabled(reactContext);
+        Log.d(TAG, "[FILTER] accessibilityServiceEnabled=" + active);
+        callback.invoke(active);
     }
 
     // ═══════════════════════════════════════════════════════════════════════════

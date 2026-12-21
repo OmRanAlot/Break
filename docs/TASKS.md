@@ -1,5 +1,5 @@
 # TASKS.md — Break Launch Playbook
-> **Last updated:** 2026-06-18  
+> **Last updated:** 2026-12-20  
 > **Purpose:** Single source of truth for all tasks, architecture, and known issues. Read this first before making any changes.
 
 ---
@@ -22,12 +22,103 @@
 
 ### 🔴 P0 — Launch Blockers (Must fix before any public release)
 
-- [ ] **B15 (PRIORITY 1): YouTube "Lock In" overlay persists on home / long-form after leaving Shorts**
+- [x] **B28: Pauses stopped after a reboot or a service restart until Break was opened** ✅ 2026-12-20
+  - Files: `mode/ModeSchedulerReceiver.java`, `service/BreakVpnService.java`, `monitor/ServiceHelper.java`, `monitor/AppUsageMonitor.java`; tests `MonitoringRestartTest`
+  - Root cause: `BOOT_COMPLETED` only re-registered alarms, and the service returned early on the null intent Android sends when it restarts it.
+  - Fix: both start monitoring when it is switched on and permissions are granted. Usage access is now read from AppOps, because usage data can be empty right after a reboot.
+
+- [x] **"Keep protection on": switching accessibility off is no longer a quick bypass (phases 0–2)** ✅ 2026-12-20
+  - Plan: `.claude/plan/accessibility-turn-off-protection.md`
+  - Files: `accessibility/AccessibilityGuard.java` (+ `Policy`, `Restorer`, `GuardNotifier`, `AccessibilityStatus`), `bridge/AccessibilityGuardModule.java`, `components/Customize/KeepProtection*.js`, `components/Permissions/KeepProtectionExit.js`
+  - Opt-in, off by default. Break turns its accessibility service back on after `adb shell pm grant com.Break android.permission.WRITE_SECURE_SETTINGS`; without that it sends a reminder. Max 3 turn-ons in 10 minutes. Other apps' services are kept.
+  - Way out: 5-minute pause, in Customize or on the repair screen.
+  - Also fixed: the pause popup's two explanation lines were invisible (also in deletion prevention).
+
+- [x] **"Keep protection on", phases 3–5: settings-page pause, pauses while off, onboarding choice, privacy copy** ✅ 2026-12-20
+  - Files: `accessibility/AccessibilityPagePause.java`, `AccessibilityPageDetector.java`, `AccessibilityOffNotice.java`, `monitor/FallbackPolicy.java`, `uninstall/PauseScreen.java`, `onboarding/OnboardingStore.java`, `components/Permissions/PermissionsScreen.js`
+  - Break's page in Android's accessibility settings shows the 60-second pause (and the phrase, if set). It never shows right after turning the service on. With the ADB setup done, its button opens the 5-minute way out in Break.
+  - While accessibility is off, apps with a pause or Reels/Shorts blocking pause on every open and at least every 5 minutes. Free break, modes and switched-off apps are respected.
+  - Monitoring now also starts when Break opens on the repair screen; before, only Home started it.
+  - Privacy copy said "no data read" and "no network connection"; both were wrong and are corrected.
+
+- [x] **B29: Staying in one app for over a minute counted as leaving and reopening it** ✅ 2026-12-20
+  - Files: `monitor/ForegroundTracker.java` (new), `monitor/AppUsageMonitor.java`; tests `ForegroundTrackerTest`
+  - Symptom: the opening pause could return after about a minute, even when set to "once per open" or "every 10 minutes".
+  - Root cause: the app on screen was worked out from the last 60 seconds of Android's app-switch events. With no switches it became unknown, which ended the session.
+  - Fix: keep the last known app until an event changes it.
+
+- [x] **B16: Overnight modes never switch back to default** ✅ 2026-06-28
+  - Files: `android/app/src/main/java/com/breqk/mode/ModeManager.java`, `bridge/SettingsModule.java`
+  - Symptom: Bedtime (22:00–07:00) auto-activated at night but never deactivated in the morning — stuck on, no fallback to default.
+  - Root cause: `registerScheduleAlarms` applied `if (endMillis <= startMillis) endMillis += 24h` after `getNextAlarmTime()` already returned the next future time. When START fired and re-registered, START→tomorrow 22:00, END→tomorrow 07:00, then the adjustment pushed END to the *day after* — so the END alarm never fired the next morning. Compounded by `SettingsModule.saveModes` never re-registering alarms (schedule edits only applied after reboot).
+  - Fix applied: removed the overnight adjustment (register START/END as independent next-future occurrences); `saveModes` now calls `ModeManager.reregisterAllAlarms`. Added a `Testing` mode + editor "Quick test" button to arm a near-future window for verifying the switch-on/switch-back cycle. Added disableable mode notifications (global `mode_notifs_enabled` toggle + per-mode persistent "active" badge).
+
+- [x] **B23: New users could not finish onboarding** ✅ 2026-12-19
+  - Files: `prefs/BreakPrefs.java`, `mode/ModeManager.java`, `onboarding/OnboardingStore.java`; tests `OnboardingStoreTest`
+  - Symptom: ~2 min after first launch, "Finish setup" / "Activate pauses" failed with "Switch to Default mode before activating setup", and Instagram was blocked before the user had chosen anything.
+  - Root cause: the seeded "Testing" mode shipped with a daily schedule starting 2 min after install. It activated mid-setup, and setup only completes in Default mode.
+  - Fix: fresh installs seed no schedules; schedules cannot activate while setup is pending (`OnboardingStore.isSetupPending`), and one already active is released.
+
+- [x] **B24: An app's "Enable" switch did not stop its interventions** ✅ 2026-12-19
+  - Files: `prefs/BreakPrefs.java` (`isFeatureEnabled`), `components/shared/activeModeSettings.js` (`resolveAppPolicy`), Home, AppDetail, ModesScreen; tests `BreakPrefsMasterSwitchTest`, `resolveAppPolicy.test.js`
+  - Symptom: with Enable off, YouTube still showed the pause. In Study mode Home listed Instagram as "Off" while it was being paused.
+  - Root cause: native never read the `enabled` key.
+  - Rule (native and JS must agree): the mode's own `enabled` decides when present; otherwise features the mode sets win, and base features need base `enabled` not false.
+
+- [x] **B25: Crash when reopening Break after Android reclaimed it in the background** ✅ 2026-12-19
+  - Files: `MainActivity.java`
+  - Root cause: react-native-screens cannot restore fragments; `onCreate` passed `savedInstanceState` through.
+  - Fix: `super.onCreate(null)`. On a restore the old launch link is dropped too.
+  - Reproduce: open Break, go to the launcher, `adb shell run-as com.Break kill -9 <pid>`, tap the icon.
+
+- [x] **B26: Screen time over-counted, then dropped** ✅ 2026-12-19
+  - Files: `monitor/ForegroundTimeCalculator.java` (new, pure Java), `monitor/ScreenTimeTracker.java`; tests `ForegroundTimeCalculatorTest`
+  - Symptom: Home went from 1h59m to 1h11m in 12 minutes; Instagram from 55m to 1m.
+  - Root cause: a visit ended by the screen turning off may record only ACTIVITY_STOPPED. Only PAUSED was handled, so the visit kept growing and was discarded at the next open.
+
+- [x] **B27: Deep link, browser and Reflections faults** ✅ 2026-12-19
+  - `Break://browser/<unknown>` crashed the app (any web page could send it) → message screen.
+  - The launch link replayed after setup/repair, so "Go to Home" opened the Browser → `components/shared/launchLink.js` uses it once.
+  - Cold start from a widget link had no Home behind the Browser → `initialRouteName` in the linking config.
+  - The "no Shorts" browser showed Shorts: the CSS targeted desktop YouTube, phones get m.youtube.com → mobile selectors in `injections.js`.
+  - Leaving a saved reflection threw "destroy is not a function" (`useEffect(load)` returned a promise).
+
+- [x] **Onboarding UI pass** ✅ 2026-12-19
+  - Side padding, readable status bar, AA-contrast text, pinned buttons, permission counter and reassurance card, Usage Access opens Break's own page, Home setup button and Usage Access prompt.
+
+- [x] **B21: YouTube "Time is up!" overlay flickered away ~100 ms after showing** ✅ 2026-12-15
+  - Files: `ReelsInterventionService.java`, `shortform/detection/YouTubeShortsRules.java`; tests in `YouTubeShortsRulesTest.exitVerdict_*`
+  - Symptom: with the scroll budget exhausted, every Shorts swipe showed the overlay and removed it within ~100 ms (4 show/dismiss cycles in one device run) — the budget never actually stopped the user.
+  - Root cause: the overlay becomes the active window. The TYPE_VIEW_SCROLLED slow path read `getRootInActiveWindow()` (= com.Break), found no Shorts player, called `resetReelsState()`, which dismissed the overlay. B19 had guarded only the STATE_CHANGED path.
+  - Fix: new pure rule `YouTubeShortsRules.canTrustExitVerdict(activeRootPkg)` (true only for a YouTube root), used by both the STATE_CHANGED and scroll paths. Logcat: `[YT_SHORTS] SCROLL while in Shorts but active root pkg=... keeping state`.
+
+- [x] **B22: App crashed on first launch after install/update; Android then disabled accessibility** ✅ 2026-12-15
+  - Files: `android/app/src/main/AndroidManifest.xml`
+  - Symptom: `ClassNotFoundException: com.Break.lock.UninstallExpiryReceiver` on first launch after an install. Android turns off a crashed app's accessibility service, so all Reels/Shorts blocking silently stopped.
+  - Root cause: commit `bea60ea` deleted the class but left its `<receiver>` (BOOT_COMPLETED) in the manifest. Android 15+ delivers BOOT_COMPLETED when an app leaves the stopped state, and on every reboot.
+  - Fix: removed the dead receiver entry. All other manifest components were audited and have classes.
+
+- [x] **B20: Reels "Lock In" popup appeared on top of the launch intercept** ✅ 2026-12-14
+  - Files: `ReelsInterventionService.java`, `shortform/AppEventRouter.java`, `monitor/LaunchInterceptor.java`
+  - Symptom: opening Instagram showed the Lock In button over the launch intercept overlay.
+  - Root cause: Instagram auto-scrolls Home on open; that scroll tripped the Reels trigger while the intercept was still up.
+  - Fix: `triggerIntervention()` returns early when `eventRouter.isLaunchInterceptShowing()` (new `LaunchInterceptor.isShowing()`). Logcat tag `[LOCKIN_SUPPRESSED]`. Not yet verified on device.
+
+- [x] **B19: YouTube Shorts detection never stuck — no budget, no intervention** ✅ 2026-12-14
+  - Files: `shortform/detection/YouTubeDetector.java`, `shortform/detection/YouTubeShortsRules.java` (new, pure Java), `shortform/platform/youtube/YouTubeViewIds.java`, `shortform/FullScreenCheck.java`, `ReelsInterventionService.java`; tests `src/test/java/com/breqk/shortform/detection/YouTubeShortsRulesTest.java` + fixtures `src/test/resources/fixtures/youtube/*.xml`
+  - Symptom: with Shorts Detection on (and the B17 stale-bundle fix in place), scrolling YouTube Shorts never accumulated budget or showed the intervention. Instagram Reels worked.
+  - Root cause: three "YouTube floating overlay" guards in `ReelsInterventionService` treated a **framework class name** as proof of a background overlay window. On YouTube 21.47 (a) the real window root is the DecorView, which reports `android.widget.FrameLayout`, and (b) Home↔Shorts tab switches fire STATE_CHANGED with `android.view.ViewGroup`. So: the scroll slow path dropped every Shorts swipe (`[BG_PLAYER] ... skipping`), `isStillInReels()` reset state on the first heartbeat tick (~1s after any detection), and every tab-switch STATE_CHANGED was ignored. Device evidence: only one TYPE_APPLICATION YouTube window exists. The "overlay" those guards were written for was really `reel_time_bar`, a window-sized `[0,0][1008,2244]` node present on **every** YouTube screen, used as a Tier 2 "Shorts" signal. Also stale: `youtube_controls_seekbar` no longer exists (Shorts now has its own SeekBar), and the Shorts action buttons are no longer in the a11y tree (Tier 3B dead).
+  - Fix applied: detection now mirrors Instagram — one rule in pure `YouTubeShortsRules`: a Shorts **player container** (`reel_recycler` / `reel_player_page_container` / `reel_watch_player` / `reel_watch_fragment_root`, + legacy `shorts_*`) must be visible, full-screen and in the active app window. Removed Tier 2 (`reel_time_bar`), Tier 3 text scan, Tier 3B action buttons, the seekbar guards, `shorts_shelf_container`, and all three framework-class root guards. STATE_CHANGED while in Shorts only exits when the active root is YouTube (our overlay being active can't dismiss itself).
+  - Tests: `YouTubeShortsRulesTest` replays 10 sanitized `uiautomator` captures (3 Shorts entry paths; Home, Home Shorts shelf, Home after leaving Shorts, long-form, mini-player, search, Subs) + synthetic invisible / background-window / not-full-screen cases. Re-adding `reel_time_bar` makes 4 tests fail.
+  - Re-capture fixtures when YouTube changes layout: see header of `YouTubeViewIds.java`.
+
+- [x] **B15 (PRIORITY 1): YouTube "Lock In" overlay persists on home / long-form after leaving Shorts** ✅ 2026-12-14 (fixed by B19)
   - Files: `android/app/src/main/java/com/Break/shortform/detection/YouTubeDetector.java`, `ReelsInterventionService.java`, `shortform/budget/BudgetHeartbeat.java`
   - Symptom: With scroll budget exhausted on YouTube only, opening a Short and then leaving it (tap Home tab, open a long-form video, etc.) leaves the "Time is up! Lock In" overlay attached on the YouTube home feed and long-form video player. It never dismisses on its own.
   - Root cause: `YouTubeDetector` Tier 3 (`scanNodeForShortsText`, lines 256-287) walks the accessibility tree for any "shorts" text — and matches YouTube's persistent **bottom-nav "Shorts" tab** even when the user has clearly left the Shorts player. `ReelsInterventionService.handleReelsScrollEvent()` and `isStillInReels()` therefore think the user is still in Shorts → no `resetReelsState()` → no `dismissIntervention()`. Compounded by empty `SHORTS_CLASS_NAMES` (Tier 0 never fires), `STICKY-FIX-HEARTBEAT` (heartbeat refuses to dismiss while overlay is up), and the framework-class STATE_CHANGED early-return that swallows real exit transitions.
   - Fix: see plan `.claude/plan/youtube-shorts-overlay-persistence-fix.md`. Three layers: (1) add `YouTubeDetector.detectStrict()` (Tier 1+2 only, no text walk) and use it for "still-in" / exit checks; (2) tighten Tier 3 with bounds check (reject nodes < 30% screen height or in bottom 15%) + seekbar-absence sanity; (3) replace `BudgetHeartbeat` `STICKY-FIX-HEARTBEAT` unconditional-true with a 2-tick failure counter using the strict detector.
   - Effort: 2-3 hours including manual QA on a real device.
+  - **Resolved 2026-12-14 by B19:** the Tier 3 text scan (and Tier 2 / 3B) no longer exist, and `isStillInReels()` / heartbeat / STATE_CHANGED all use `detectStrict()` = the player-container rule, so the bottom-nav "Shorts" tab can't keep the user "in Shorts". Covered by `YouTubeShortsRulesTest.b15_*` and the `home_after_leaving_shorts.xml` fixture.
 
 - [x] **B17: Mode `setting_overrides` were never applied — modes did not take over** ✅ 2026-07-14
   - Files: `prefs/BreakPrefs.java`, `monitor/AppUsageMonitor.java`, `monitor/UsageStatsQuery.java` (new), `service/BreakVpnService.java`, `bridge/SettingsModule.java`, `bridge/VPNModule.java`, `components/shared/useDefaultModeGate.js` + `ModeGateBanner.js` (new), `components/Customize/customize.js`, `components/AppDetail/AppDetail.js`, `components/Home/ActiveModeBanner.js` (new)
@@ -36,6 +127,13 @@
   - Also: **base settings are now editable ONLY in Default mode.** Customize + AppDetail go read-only behind a `ModeGateBanner` ("Switch to Default mode to change these settings") whenever another mode is active, and every native setter enforces the same rule independently (`[MODE_GATE]`; Promise setters reject with `MODE_ACTIVE`). Not gated: the Modes screen, the derived `blocked_apps` cache, and the safety locks (uninstall / settings / content-filter double-safe). Home's one-line mode text became a mode-coloured `ActiveModeBanner` with an **End** button — the escape hatch back to Default.
   - Note: `UsageStatsQuery.java` extracted from `AppUsageMonitor` (which crossed the 1500-line hard limit; test_060).
   - Verification: static 24 PASS / 0 FAIL, jest 40/40, Java compiles clean. **Device QA still pending** — exercise a scheduled mode activating while Customize is open.
+  - **⚠ Superseded 2026-07-24 by B18** — the Default-mode lock (`ModeGateBanner` / `MODE_ACTIVE`) it introduced was removed; see below.
+
+- [x] **B18: Home screen edits the ACTIVE mode; base-settings lock + mode-editor page removed** ✅ 2026-07-24
+  - Files: `prefs/BreakPrefs.java`, `bridge/SettingsModule.java`, `MainApplication.kt`, `mode/ModeSchedulerReceiver.java`, `components/shared/activeModeSettings.js` (new), `components/AppDetail/AppDetail.js`, `components/Customize/customize.js`, `components/Modes/ModesScreen.js`, `components/Modes/ModeMetaSheet.js` + `.styles.js` (new); **deleted** `components/Modes/ModeEditorModal.js` (+styles), `components/shared/useDefaultModeGate.js`, `components/shared/ModeGateBanner.js` (+styles)
+  - Root cause: home edits wrote to base `app_policies`/prefs, but the active mode's `policy_overrides` (Default ships its own) mask base in resolution — so the write was invisible ("doesn't save to the mode").
+  - Fix applied: home screens now edit **whatever mode is active** (activate-to-edit) via `saveAppSettingsToActiveMode` → `saveModes` (which re-syncs blocked_apps live). Removed the read-only lock (`isBaseSettingsEditable`/`assertBaseSettingsEditable` are inert stubs) and the full mode-editor page (replaced by a metadata-only `ModeMetaSheet`: name/icon/color/schedule). No data migration needed — the active mode's `policy_overrides` are read first and were already authoritative (base was masked), so nothing resets. Per-mode: per-app blocking + reels + forced-pause; global: scroll budget, browser safety, deletion prevention, settings-lock.
+  - Verification: eslint 0 errors, jest 38/38, static test_021 PASS / test_041 SKIP, `:app:compileDebugJavaWithJavac` clean. **Device QA pending** — editing a non-default mode from Home takes effect live, one forced-pause per mode, fresh install keeps Default's curated behavior.
 
 - [x] **B16: YouTube intercept fired twice (delay overlay + typing coach stacked)** ✅ 2026-07-13
   - Files: `coach/YouTubeCoachGate.java` (new), `ReelsInterventionService.java`, `monitor/AppUsageMonitor.java`, `monitor/PopupDecision.java`, `prefs/BreakPrefs.java`, `bridge/SettingsModule.java`, `components/AppDetail/*`
@@ -51,11 +149,10 @@
   - Fix: Set up emulator and run the app on it with instagram installed and logged in. Create script to run the app and provide feedback on the code. Use agents to run tests and see what the issue is and provide feedback on the code.
   - Effort: 2 days
 
-- [ ] **B5: Set real versionCode/versionName**
-  - File: `android/app/build.gradle` (lines 86-87)
+- [x] **B5: Set real versionCode/versionName** ✅ 2026-06-26
+  - File: `android/app/build.gradle` (lines 85-86)
   - Problem: `versionCode 1` and `versionName "1.0"` — Play Store requires incrementing versionCode on every upload.
-  - Fix: Set `versionCode 100` (gives room for patches: 101, 102…) and `versionName "1.0.0"`. Consider a date-based scheme like `versionCode = YYMMDDHH`.
-  - Effort: 15 minutes
+  - Fix applied: Baseline set to `versionCode 100` / `versionName "1.0.0"`. Release convention: increment the patch number of `versionName`, and set `versionCode` to `versionName` with the dots removed (`1.0.0`→100, `1.0.1`→101, … `1.0.9`→109, `1.0.10`→1010, `1.0.11`→1011). versionCode strictly increases on every upload.
 
 - [ ] **B8: Generate release signing keystore**
   - File: `android/app/build.gradle` (line 106)
@@ -359,6 +456,7 @@ Sync mechanism: SharedPreferences.OnSharedPreferenceChangeListener + UPDATE_BLOC
 | Scheduled modes (AlarmManager) | ✅ Working | ModeManager.java, ModeSchedulerReceiver.java | customize.js | Mode schedule JSON |
 | Browser adult content blocker | ✅ Working | ContentFilterService.java | — (no UI) | Hardcoded domain list |
 | Deletion prevention (uninstall pause overlay) | ✅ Working | UninstallScreenDetector.java, UninstallLockOverlay.java | customize.js (Prevent deletion toggle) | `uninstall_lock_enabled` |
+| Typed-phrase deletion safeguard (optional) | ✅ Implemented 2026-10-12 (device verification pending) | UninstallPhrase.java, UninstallLockOverlay.java, BreakPrefs.java, SettingsModule.java | DeletionPhraseSection.js ("Require phrase to delete") | `uninstall_phrase_enabled`, `uninstall_phrase` (never logged) |
 | 24-hour Uninstall Lock | ✅ Implemented 2026-05-05 | UninstallLockManager.java, UninstallExpiryReceiver.java | DangerZone.js, useUninstallLock.js | `uninstall_lock_enabled`, `delete_request_at_wall`, `delete_request_expires_at` |
 | Settings Change Lock (opt-in per-scope edit lock) | ✅ Implemented 2026-06-22 (not built/run) — replaced Commitment Cooldown | lock/SettingsLockManager.java, bridge/SettingsModule.java | Customize/useSettingsLock.js, SettingsLockGate.js, SettingsLockSection.js, customize.js, AppDetail/AppDetail.js | `settings_lock_enabled`, `settings_lock_duration_ms`, `settings_lock_until` |
 | Screen time dashboard | ✅ Working | ScreenTimeTracker.java | home.js, useDigitalWellbeing.js | UsageStatsManager |
@@ -375,12 +473,17 @@ Sync mechanism: SharedPreferences.OnSharedPreferenceChangeListener + UPDATE_BLOC
 
 | ID | Bug | File | Line(s) | Status |
 |----|-----|------|---------|--------|
-| B15 | YouTube "Lock In" overlay persists on home / long-form after leaving Shorts (Tier 3 matches bottom-nav Shorts tab) | shortform/detection/YouTubeDetector.java + ReelsInterventionService.java | 256-287, 510-521, 991-998 | [ ] TODO (P0 #1) |
+| B15 | YouTube "Lock In" overlay persists on home / long-form after leaving Shorts (Tier 3 matches bottom-nav Shorts tab) | shortform/detection/YouTubeDetector.java + ReelsInterventionService.java | — | [x] FIXED 2026-12-14 (via B19) |
 | B2 | BreakVpnService extends VpnService but never tunnels — Play Store rejection risk | service/BreakVpnService.java | — | [x] FIXED 2026-04-30 |
 | B3 | Dual AppUsageMonitor instances can desync — intermittent overlay failure | bridge/VPNModule.java + service/BreakVpnService.java | 81, 55 | [ ] TODO |
 | B4 | Null action in onStartCommand crashes on OS service restart | service/BreakVpnService.java | — | [x] FIXED 2026-04-30 |
-| B5 | versionCode=1 blocks future Play Store updates | build.gradle | 86-87 | [ ] TODO |
+| B5 | versionCode=1 blocks future Play Store updates | build.gradle | 85-86 | [x] FIXED 2026-06-26 |
 | B8 | Release builds use debug keystore — permanent key lock-in | build.gradle | 106 | [ ] TODO |
+| B16 | UI edits "don't save" — AppDetail saved to Default mode while no mode was active (load/enforcement read base policies); per-app delay overwrote the mode-wide delay for every app; scroll budget persisted with 1–30 / 15–120 clamps the UI exceeds | shared/activeModeSettings.js + prefs/BreakPrefs.java + bridge/SettingsModule.java + bridge/VPNModule.java | — | [x] FIXED 2026-12-14 (not yet verified on device) |
+| B19 | YouTube Shorts never detected while scrolling — framework-class "overlay" guards rejected YouTube's real DecorView root + tab-switch events; `reel_time_bar` (on every screen) was a Shorts signal | ReelsInterventionService.java + shortform/detection/YouTubeDetector.java + YouTubeShortsRules.java + YouTubeViewIds.java | — | [x] FIXED 2026-12-14 (verified on Pixel 9 Pro XL, YouTube 21.47) |
+| B21 | YouTube "Time is up!" overlay dismissed ~100 ms after showing — scroll slow path read our own overlay as the active root and reset Shorts state | ReelsInterventionService.java + YouTubeShortsRules.java | — | [x] FIXED 2026-12-15 |
+| B22 | Crash on first launch after install/reboot (dead `UninstallExpiryReceiver` in manifest) → Android disabled the accessibility service | AndroidManifest.xml | — | [x] FIXED 2026-12-15 |
+| B17 | YouTube Shorts toggle had no effect — stale committed `assets/index.android.bundle` ran old save JS whenever Metro was unreachable; active Default mode kept `reels_detection=false` | android/app/src/main/assets/ + .gitignore + tests/static/test_085 | — | [x] FIXED 2026-12-14 (re-toggle on device to confirm) |
 
 ### 🟡 High
 

@@ -31,6 +31,7 @@
              ├─ View      (weight spacer)
              ├─ TextView  (countdownText — budget-exhausted variant only; gone)
              ├─ Button    (backButton     — "Back to Reality")
+             ├─ Button    (turnBackOnButton — accessibility-off variant only; gone)
              └─ Button    (continueButton — "Wait (Xs)")
 
     View IDs used by AppUsageMonitor.java:
@@ -178,6 +179,22 @@
             android:paddingEnd="24dp"
             android:background="@drawable/white_pill_button_bg"
             android:layout_marginBottom="14dp" />
+
+        <!--
+            turnBackOnButton: only while accessibility is off and "Keep protection on" is
+            on. Shown and wired by AccessibilityOffNotice.
+        -->
+        <Button
+            android:id="@+id/turnBackOnButton"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:text="Turn accessibility back on"
+            android:textSize="15sp"
+            android:textAllCaps="false"
+            android:textColor="#E6FFFFFF"
+            android:background="@drawable/ghost_button_bg"
+            android:layout_marginBottom="14dp"
+            android:visibility="gone" />
 
         <!--
             continueButton: "Wait (Xs)" (ghost, secondary).

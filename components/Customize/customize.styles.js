@@ -101,6 +101,41 @@ export const styles = StyleSheet.create({
     lineHeight: 17,
   },
 
+  // Deletion phrase input (DeletionPhraseSection).
+  phraseBlock: {
+    marginTop: 10,
+  },
+  phraseInput: {
+    borderWidth: 1,
+    borderColor: L.border,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 16,
+    color: L.charcoal,
+  },
+  phraseInputError: {
+    borderColor: '#B91C1C',
+  },
+  phraseErrorText: {
+    fontSize: 12,
+    color: '#B91C1C',
+    marginTop: 6,
+  },
+  phraseSaveBtn: {
+    marginTop: 10,
+    alignSelf: 'flex-start',
+    backgroundColor: L.charcoal,
+    borderRadius: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+  },
+  phraseSaveBtnText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+
   // Toggle label + InfoCircle side by side (double-safe disable row).
   labelWithInfo: {
     flexDirection: 'row',
@@ -133,6 +168,19 @@ export const styles = StyleSheet.create({
   guardStatusStrong: {
     fontWeight: '700',
     color: L.charcoal,
+  },
+  keepProtectionStatus: {
+    marginTop: 12,
+  },
+  keepProtectionCommand: {
+    marginTop: 8,
+    padding: 12,
+    borderRadius: 8,
+    backgroundColor: L.border,
+    color: L.charcoal,
+    fontFamily: 'monospace',
+    fontSize: 12,
+    lineHeight: 18,
   },
   guardButtonRow: {
     flexDirection: 'row',
@@ -249,6 +297,41 @@ export const styles = StyleSheet.create({
     color: L.charcoal,
     fontWeight: '600',
   },
+  deletionCountdown: {
+    marginTop: 22,
+    fontSize: 48,
+    lineHeight: 56,
+    fontWeight: '700',
+    color: L.charcoal,
+    textAlign: 'center',
+    fontVariant: ['tabular-nums'],
+  },
+  deletionCountdownCaption: {
+    minHeight: 20,
+    marginTop: 6,
+    fontSize: 13,
+    lineHeight: 18,
+    color: L.muted,
+    textAlign: 'center',
+  },
+  deletionDisableButtonDisabled: {
+    opacity: 0.35,
+  },
+  // flex 0: these reuse infoModalBulletText, whose flex 1 is for bullet rows and
+  // collapses a stand-alone paragraph to zero height.
+  deletionDisableIntro: {
+    flex: 0,
+    marginBottom: 10,
+  },
+  deletionDisableInstruction: {
+    flex: 0,
+    marginBottom: 4,
+  },
+  deletionDisableButtonText: {
+    fontSize: 16,
+    color: '#b91c1c',
+    fontWeight: '600',
+  },
   permissionHint: {
     marginTop: 10,
     paddingHorizontal: 12,
@@ -272,9 +355,9 @@ export const styles = StyleSheet.create({
     gap: 12,
     marginBottom: 8,
   },
-  // Applied to any control group frozen because a non-default mode owns the
-  // settings (see shared/useDefaultModeGate). Greys the group out so the
-  // read-only state is visible, not merely unresponsive.
+  // Generic "greyed out" style for a frozen control group — makes a read-only
+  // state visible rather than merely unresponsive. Currently unused (the base-
+  // settings mode lock was removed); kept for any future per-control gating.
   sectionDisabled: {
     opacity: 0.4,
   },

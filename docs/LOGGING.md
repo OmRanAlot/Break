@@ -15,7 +15,7 @@ adb logcat
 
 ### See only Break logs
 ```bash
-adb logcat -s AppUsageMonitor ScreenTimeTracker VPNModule BreakVpnService REELS_WATCH BROWSER_WATCH SettingsModule BreakWidget ACC_PERM_GATE AppNameResolver ServiceHelper BreakPrefs MODE_MGR MODE_SCHED MODE_NOTIFY APP_ROUTER LAUNCH_INTERCEPT CONTENT_FILTER FEED_SCROLL SETTINGS_LOCK 
+adb logcat -s AppUsageMonitor ScreenTimeTracker VPNModule BreakVpnService REELS_WATCH BROWSER_WATCH SettingsModule BreakWidget ACC_PERM_GATE ACC_GUARD AppNameResolver ServiceHelper BreakPrefs MODE_MGR MODE_SCHED MODE_NOTIFY APP_ROUTER LAUNCH_INTERCEPT CONTENT_FILTER FEED_SCROLL SETTINGS_LOCK 
 ``` 
 
 ### All errors across Break tags
@@ -52,18 +52,21 @@ Filter with: `adb logcat -s <TAG>`
 | `BROWSER_WATCH` | `BrowserBarContentFilter.java` (static helper invoked by the single **`ReelsInterventionService`**; `ContentFilterService` removed) | Browser omnibar/host URL detection — `BLOCKED_DOMAINS` redirect; not Reels/Shorts |
 | `SettingsModule` | `bridge/SettingsModule.java` | SharedPreferences reads/writes: blocked apps, monitoring toggle, scroll budget config |
 | `BreakWidget` | `widget/BreakWidgetProvider.java` | Home screen widget update events |
+| `OnboardingStore` | `onboarding/OnboardingStore.java` | `[SETUP]` — setup state could not be read (schedules allowed) |
+| `MainActivity` | `MainActivity.java` | Activity restored by Android; old launch link dropped |
 | `ACC_PERM_GATE` | `accessibility/AccessibilityPermissionActivity.java` | Accessibility permission gate screen lifecycle |
+| `ACC_GUARD` | `accessibility/AccessibilityGuard.java`, `AccessibilityRestorer.java`, `AccessibilityGuardNotifier.java`, `AccessibilityStatus.java`, `AccessibilityPagePause.java`, `AccessibilityOffNotice.java`, `bridge/AccessibilityGuardModule.java` | "Keep protection on": pauses on the settings page, notices Break's accessibility service going off, turns it back on (ADB setup) or reminds |
 | `AppNameResolver` | `monitor/AppNameResolver.java` | Package name to app label resolution (LRU cache) |
-| `ServiceHelper` | `monitor/ServiceHelper.java` | Foreground service start compatibility helper |
+| `ServiceHelper` | `monitor/ServiceHelper.java` | Foreground service start compatibility helper; `[CAN_MONITOR]` permission check and `[RESUME]` start after a reboot |
 | `BreakPrefs` | `prefs/BreakPrefs.java` | Per-app policy reads/writes, mode resolution, migration, blocked_apps sync |
 | `MODE_MGR` | `mode/ModeManager.java` | Mode activation/deactivation, schedule alarm registration, blocked_apps sync |
 | `MODE_SCHED` | `mode/ModeSchedulerReceiver.java` | AlarmManager schedule start/end intents, BOOT_COMPLETED re-registration |
-| `MODE_NOTIFY` | `mode/ModeNotifier.java` | User-visible notifications when a mode begins/ends |
+| `MODE_NOTIFY` | `mode/ModeNotifier.java` | User-visible notifications when a mode begins/ends, plus the ongoing "mode active" badge. All gated by `mode_notifs_enabled` |
 | `SETTINGS_LOCK` | `lock/SettingsLockManager.java` | Opt-in Settings Change Lock: per-scope (global / per-app) read-only edit lock. Logs `setEnabled`, `setDurationMs`, `startLock`, `getStateJson`. Pure read-time check — no AlarmManager/notification. |
 | `APP_ROUTER` | `shortform/AppEventRouter.java` | Event routing to LaunchInterceptor + ContentFilter (short-form stack); config cache hits/misses |
 | `LAUNCH_INTERCEPT` | `monitor/LaunchInterceptor.java` | 15s mindfulness overlay on fresh app open; fresh-launch check; dismiss/record |
 | `CONTENT_FILTER` | `shortform/ContentFilter.java` | Short-form ejection (GLOBAL_ACTION_BACK) for Reels/Shorts/TikTok; debounce |
-| `REELS_WATCH` (via `shortform/detection/YouTubeDetector.java`) | `shortform/detection/YouTubeDetector.java` | YouTube Shorts detection tiers; logs under TAG `REELS_WATCH` with `TIER*`, `[SHORTS_CLASS]`, `[SHORTS_TEXT]`, `[STRICT_DETECT]`, `[ACTION_BTN]` (Tier 3B action-button scan) |
+| `REELS_WATCH` (via `shortform/detection/YouTubeDetector.java`) | `shortform/detection/YouTubeDetector.java` (rules in pure `shortform/detection/YouTubeShortsRules.java`, no logging) | YouTube Shorts detection; logs under TAG `REELS_WATCH` with `[YT_SHORTS]` (one verdict + reason per check; `... active root pkg=X -- not YouTube, keeping state` = B21/B19 guard ignored a check while our overlay was the active window), `[STRICT_DETECT]`, `[SHORTS_CLASS]`, `YT_TREE_DUMP`. Tiers 2/3/3B (`[SHORTS_TEXT]`, `[ACTION_BTN]`) were removed 2026-12-14 (B19). |
 | `FEED_SCROLL` | `shortform/metrics/HomeFeedScrollMeter.java` (fed by `ReelsInterventionService.meterHomeFeedScroll()`) | **Pure measurement** of Instagram **home-feed** scrolling ONLY (not Reels/Explore/DMs/Stories): per-scroll `[SCROLL]` lines with posts-passed + pixel distance, and a `[SESSION]` summary on leaving the feed. Never triggers an intervention. Isolate with `adb logcat -s FEED_SCROLL`. |
 | `COACH` | `coach/CoachSessionTracker.java`, `coach/IntentCoachOverlay.java` | Mindful viewing coach (YouTube typing gate): session boundary (`[SESSION]`), show-once gate (`[GATE]`), wait→intent overlay phases (`[OVERLAY]`), verdict outcome (`[VERDICT]`), override recording (`[OVERRIDE]`). Verdict logic itself lives in pure `coach/VerdictEngine.java` (no logging). Isolate with `adb logcat -s COACH`. |
 | `REELS_WATCH` (via `coach/YouTubeCoachGate.java`) | `coach/YouTubeCoachGate.java` | Coach TRIGGER logic (extracted from `ReelsInterventionService`): launch-gate decisions (`[COACH]` — relaunch gap, intercept-style precedence) and every-X-min re-fire while the user stays in YouTube (`[COACH_REFIRE]`). Filter: `adb logcat -s REELS_WATCH \| findstr COACH`. |
@@ -85,8 +88,8 @@ Filter with: `adb logcat -s <TAG>`
 | `prefs/` | `BreakPrefs` |
 | `mode/` | `ModeManager`, `ModeSchedulerReceiver` |
 | `widget/` | `BreakWidgetProvider` |
-| `accessibility/` | `AccessibilityPermissionActivity` |
-| `uninstall/` | `UninstallLockOverlay`, `UninstallScreenDetector` — uninstall-lock subsystem (TAG `REELS_WATCH`, prefix `[UNINSTALL_WATCH]`) |
+| `accessibility/` | `AccessibilityPermissionActivity`, `AccessibilityStatus`, `AccessibilityGuard` (+ `Policy`, `Restorer`, `GuardNotifier`), `AccessibilityPagePause` (+ `PageDetector`), `AccessibilityOffNotice` |
+| `uninstall/` | `UninstallLockOverlay` (+ `PauseScreen`, its wording), `UninstallScreenDetector` — uninstall-lock subsystem (TAG `REELS_WATCH`, prefix `[UNINSTALL_WATCH]`) |
 | `shortform/` | `AppEventRouter`, `ContentFilter`, `detection/YouTubeDetector`, `budget/`, `intervention/`, `platform/*/`, `detection/*/` |
 
 Single top-level accessibility service: **`ReelsInterventionService`** (TAG `REELS_WATCH`). It also hosts the merged browser omnibar filter via the static helper `BrowserBarContentFilter` (TAG `BROWSER_WATCH`) and the uninstall-lock subsystem (`uninstall/`). **`ContentFilterService` has been removed** — there is no longer a second accessibility service or toggle.
@@ -176,7 +179,8 @@ adb logcat -s ScreenTimeTracker | findstr "[COMPREHENSIVE]" OR findstr "[UNLOCK_
 | `[HOME_DISMISS]` | Overlay force-dismissed via the fast path (DISMISS_OVERLAY intent from ReelsInterventionService → BreakVpnService → AppUsageMonitor), before the 1s polling tick fires |
 | `[RECENTS_DETECT]` | Foreground returned null (user is in recents / between apps); `allowedThisSession`, `appOpenTimestamps`, and `lastPopupShownTimestamps` are cleared for the departing app, and `currentForegroundApp` is reset to `""` — ensures returning to a blocked app re-arms the overlay (fixes home→blocked-app suppression bug) |
 | `[OVERLAY_PERSIST]` | User is in recents/launcher while overlay is active; overlay stays visible indefinitely instead of being dismissed (grace timer reset to 0). Overlay only dismisses when user switches to a different non-system app or exceeds safety timeout |
-| `[FG_DETECT]` | Enhanced foreground detection — background transitions, launcher resolution |
+| `[RECURRING_OVERLAY]` | Active mode has `recurring_overlay` enabled; intercept overlay re-shown on a blocked app because the per-mode interval (`overlay_interval_seconds`) elapsed since the last dismissal |
+| `[FG_DETECT]` | Foreground detection: launcher resolution |
 
 Filter:
 ```powershell
@@ -294,7 +298,7 @@ adb logcat -s MODE_MGR
 | Prefix | Meaning |
 |--------|---------|
 | `[RECEIVE]` | Broadcast received (alarm or boot) |
-| `[BOOT]` | BOOT_COMPLETED — alarm re-registration + current schedule check |
+| `[BOOT]` | BOOT_COMPLETED — alarm re-registration + current schedule check; also starts monitoring (`ServiceHelper` `[RESUME]`) |
 | `[START]` | Schedule start alarm fired for a mode |
 | `[END]` | Schedule end alarm fired for a mode |
 
@@ -330,13 +334,11 @@ adb logcat -s MODE_NOTIFY
 | `[DISMISS_CALL]` | Every call to `dismissIntervention()` with caller site — use to trace unexpected overlay dismissals |
 | `[SHORTS_ACTIVE]` | YouTube Shorts detection state change — fires only on transitions (false→true or true→false). Shows which tier confirmed it. |
 | `[SHORTS_CLASS]` | YouTube Activity/Fragment class name logged on every STATE_CHANGED event — use to discover Shorts-specific class names for TIER0 |
-| `[SHORTS_TEXT]` | Text or content description matching "Shorts" found in accessibility tree (TIER3 text scan) |
 | `STATE_CHANGED` | Reels/Shorts layout enter/exit detection |
 | `TIER0` | YouTube Shorts detected via Activity class name (O(1), no tree traversal) |
-| `TIER1` / `TIER2` | YouTube Shorts detection tier results (known IDs / structural heuristic) |
-| `TIER3` | YouTube Shorts detected via visible text scan ("Shorts" in getText/getContentDescription) |
-| `TIER3B` | YouTube Shorts detected via Shorts action-button scan (remix/dislike+share in right-column position, no seekbar) — ID-independent; fallback when Tier 1/2 view IDs are stale |
-| `YT_TREE_DUMP` | YouTube accessibility tree dump when all Shorts detection tiers fail — now includes text and contentDesc fields (rate-limited 10s) |
+| `TIER1` | YouTube Shorts confirmed: a Shorts player container (`reel_recycler` / `reel_player_page_container` / `reel_watch_player` / `reel_watch_fragment_root`, see `YouTubeViewIds`) is visible, full-screen and in the active app window. The only YouTube tier since 2026-12-14 (B19); TIER2/TIER3/TIER3B were removed. |
+| `[YT_SHORTS]` | One line per YouTube Shorts check: `inShorts=<bool> -- <reason>` (which container matched, or why each candidate was rejected: not visible / not full-screen / not in active app window / no container present). Also logs a STATE_CHANGED that is ignored because the active root is not YouTube. Filter: `adb logcat -s REELS_WATCH \| findstr YT_SHORTS` |
+| `YT_TREE_DUMP` | YouTube accessibility tree dump (ids, class, text, contentDesc, visible, bounds) when `detect()` finds no Shorts player — rate-limited 30s. Use it to find the new container ID after a YouTube update. |
 | `return_to_feed` | User tapped "Return to Feed" — GLOBAL_ACTION_BACK fired, budget preserved |
 | `lock_in` | User tapped "Lock In" — GLOBAL_ACTION_HOME fired, reels state reset |
 | `[UNINSTALL_WATCH]` | Uninstall-lock subsystem: Settings→Apps→Break→Uninstall screen detected, sticky lock overlay shown; dismissed only via its own buttons after the mandatory 30s wait. Gated by `uninstall_lock_enabled`. Emitted by `ReelsInterventionService`, `UninstallScreenDetector`, `UninstallLockOverlay` (all use TAG `REELS_WATCH`). |
@@ -346,7 +348,7 @@ adb logcat -s MODE_NOTIFY
 | `[SCROLL]` (TAG `FEED_SCROLL`) | Per-event Instagram home-feed scroll metric: `+posts`/`+px` increments plus running `totalPosts`/`totalPx`. Measurement only — home feed exclusively (strict `feed_main_recycler_view` match). `px=n/a` on API < 28. |
 | `[SESSION]` (TAG `FEED_SCROLL`) | End-of-session home-feed scroll summary emitted on reset (`reason=app-switch`/`entered-reels`/`service-interrupt`): total `posts`, `pixels`, `events`. |
 | `[STRICT_DETECT]` | Strict short-form confirmation pass (shared with `YouTubeDetector`) — high-confidence Shorts/Reels gate before acting |
-| `[BG_PLAYER]` | Background Shorts player rejection — YouTube keeps a resident floating overlay window alive after closing a short; `FullScreenCheck.isInActiveForegroundWindow()` rejects nodes from that overlay (type != TYPE_APPLICATION or isActive()=false). Also fires in the scroll slow path when the floating overlay root has a framework class name. |
+| `[BG_PLAYER]` | `FullScreenCheck.isInActiveForegroundWindow()` rejecting a Shorts player node whose window is not the active TYPE_APPLICATION window. (The old "framework-class root = floating overlay" guard that also logged this was removed 2026-12-14 — YouTube's real root is the DecorView, `android.widget.FrameLayout`.) |
 | `[FIRST-SHORT-GRACE]` | YouTube first-short-of-session grace: immediate budget-exhaustion check at grace-end is suppressed so the user can finish watching the first short before the overlay appears. Heartbeat still starts; intervention fires ~1s after they scroll to the second short. |
 | `[POLICY]` | Per-app policy/feature resolution read inside the accessibility service (e.g. is short-form blocking enabled for this package) |
 
@@ -376,8 +378,8 @@ adb logcat -s REELS_WATCH | Select-String 'SHORTS_ACTIVE'
 # Discover YouTube Activity class name for Shorts (TIER0 discovery)
 adb logcat -s REELS_WATCH | Select-String 'SHORTS_CLASS'
 
-# See text-based Shorts signals found in accessibility tree (TIER3)
-adb logcat -s REELS_WATCH | Select-String 'SHORTS_TEXT'
+# Every YouTube Shorts verdict with its reason (which container matched / why rejected)
+adb logcat -s REELS_WATCH | Select-String 'YT_SHORTS'
 
 # Grace period lifecycle (entry grace → first scroll ends grace)
 adb logcat -s REELS_WATCH | Select-String 'GRACE'
@@ -409,8 +411,8 @@ adb logcat -s REELS_WATCH | findstr "SHORTS_ACTIVE"
 REM Discover Shorts Activity class name
 adb logcat -s REELS_WATCH | findstr "SHORTS_CLASS"
 
-REM Text-based Shorts signals (TIER3)
-adb logcat -s REELS_WATCH | findstr "SHORTS_TEXT"
+REM Every YouTube Shorts verdict with its reason
+adb logcat -s REELS_WATCH | findstr "YT_SHORTS"
 
 REM Grace period lifecycle
 adb logcat -s REELS_WATCH | findstr "GRACE"
@@ -486,6 +488,31 @@ adb logcat -s ACC_PERM_GATE
 
 ---
 
+### AccessibilityGuard and helpers — Tag: `ACC_GUARD`
+
+| Prefix | Meaning |
+|--------|---------|
+| `[WATCH]` | Started / stopped watching the system accessibility setting |
+| `[TOGGLE]` | "Keep protection on" switched on or off |
+| `[OFF]` | Service found off: `reason=` (`setting_changed`, `heartbeat`, `app_open`, `toggle`) and the response |
+| `[ON]` | Service seen on for the first time, or back on after a reminder |
+| `[RESTORE]` | Turn-on attempt: `written=true/false` or the error |
+| `[NOTIFY]` | Reminder posted, or skipped because notifications are off |
+| `[STATUS]` | The enabled-services setting could not be read |
+| `[CHECK]` | A check failed unexpectedly (the caller keeps running) |
+| `[PAGE]` | Pause on Break's page in Android's accessibility settings (`AccessibilityPagePause`): `watching`, `armed` once the user has left Settings, page opened. The pause itself logs with the same prefix under `REELS_WATCH` (`UninstallLockOverlay`) |
+| `[NOTICE]` | "Turn accessibility back on" used on the app-open pause (`AccessibilityOffNotice`) |
+| `[BRIDGE]` | A JS call failed |
+
+Filter:
+```bash
+adb logcat -s ACC_GUARD ServiceHelper
+```
+
+Pauses while accessibility is off are logged by `AppUsageMonitor`: `[INTERCEPT_DECISION] … pause= fallback=`, and `[FALLBACK]` when accessibility went off while an app was already open.
+
+---
+
 ### BreakWidgetProvider.java — Tag: `BreakWidget`
 
 Filter:
@@ -508,12 +535,11 @@ These markers appear inline inside log messages for filtering across tags.
 | `SCROLL_DECISION` | `ReelsInterventionService.java` | `adb logcat -s REELS_WATCH \| Select-String 'SCROLL_DECISION'` | `adb logcat -s REELS_WATCH \| findstr "SCROLL_DECISION"` |
 | `[GRACE]` | `ReelsInterventionService.java` | `adb logcat -s REELS_WATCH \| Select-String 'GRACE'` | `adb logcat -s REELS_WATCH \| findstr "GRACE"` |
 | `[BUDGET]` | `ReelsInterventionService.java` | `adb logcat -s REELS_WATCH \| Select-String 'BUDGET'` | `adb logcat -s REELS_WATCH \| findstr "BUDGET"` |
-| `TIER0` / `TIER1` / `TIER2` / `TIER3` / `TIER3B` | `ReelsInterventionService.java`, `shortform/detection/YouTubeDetector.java` | `adb logcat -s REELS_WATCH \| Select-String 'TIER'` | `adb logcat -s REELS_WATCH \| findstr "TIER"` |
-| `[ACTION_BTN]` | `shortform/detection/YouTubeDetector.java` (`hasShortsActionButtonSignal`, `collectShortsButtonSignals`) | `adb logcat -s REELS_WATCH \| Select-String 'ACTION_BTN'` | `adb logcat -s REELS_WATCH \| findstr "ACTION_BTN"` |
+| `TIER0` / `TIER1` | `ReelsInterventionService.java`, `shortform/detection/YouTubeDetector.java` | `adb logcat -s REELS_WATCH \| Select-String 'TIER'` | `adb logcat -s REELS_WATCH \| findstr "TIER"` |
+| `[YT_SHORTS]` | `shortform/detection/YouTubeDetector.java`, `ReelsInterventionService.java` | `adb logcat -s REELS_WATCH \| Select-String 'YT_SHORTS'` | `adb logcat -s REELS_WATCH \| findstr "YT_SHORTS"` |
 | `[SHORTS_ACTIVE]` | `ReelsInterventionService.java` | `adb logcat -s REELS_WATCH \| Select-String 'SHORTS_ACTIVE'` | `adb logcat -s REELS_WATCH \| findstr "SHORTS_ACTIVE"` |
 | `[SHORTS_CLASS]` | `ReelsInterventionService.java` | `adb logcat -s REELS_WATCH \| Select-String 'SHORTS_CLASS'` | `adb logcat -s REELS_WATCH \| findstr "SHORTS_CLASS"` |
-| `[SHORTS_TEXT]` | `ReelsInterventionService.java` | `adb logcat -s REELS_WATCH \| Select-String 'SHORTS_TEXT'` | `adb logcat -s REELS_WATCH \| findstr "SHORTS_TEXT"` |
-| `YT_TREE_DUMP` | `ReelsInterventionService.java` | `adb logcat -s REELS_WATCH \| Select-String 'YT_TREE_DUMP'` | `adb logcat -s REELS_WATCH \| findstr "YT_TREE_DUMP"` |
+| `YT_TREE_DUMP` | `shortform/detection/YouTubeDetector.java` | `adb logcat -s REELS_WATCH \| Select-String 'YT_TREE_DUMP'` | `adb logcat -s REELS_WATCH \| findstr "YT_TREE_DUMP"` |
 | `[REELS_STATE]` | `ReelsInterventionService.java`, `AppUsageMonitor.java` | `adb logcat -s REELS_WATCH AppUsageMonitor \| Select-String 'REELS_STATE'` | `adb logcat -s REELS_WATCH AppUsageMonitor \| findstr "REELS_STATE"` |
 | `[STILL_IN_REELS]` | `ReelsInterventionService.java` | `adb logcat -s REELS_WATCH \| Select-String 'STILL_IN_REELS'` | `adb logcat -s REELS_WATCH \| findstr "STILL_IN_REELS"` |
 | `[APP_SWITCH]` | `ReelsInterventionService.java` | `adb logcat -s REELS_WATCH \| Select-String 'APP_SWITCH'` | `adb logcat -s REELS_WATCH \| findstr "APP_SWITCH"` |
@@ -539,6 +565,7 @@ These markers appear inline inside log messages for filtering across tags.
 | `FREE_BREAK_ALLOW` | `ReelsInterventionService.java` | `adb logcat -s REELS_WATCH \| Select-String 'FREE_BREAK_ALLOW'` | `adb logcat -s REELS_WATCH \| findstr "FREE_BREAK_ALLOW"` |
 | `[RECENTS_DETECT]` | `AppUsageMonitor.java` | `adb logcat -s AppUsageMonitor \| Select-String 'RECENTS_DETECT'` | `adb logcat -s AppUsageMonitor \| findstr "RECENTS_DETECT"` |
 | `[OVERLAY_PERSIST]` | `AppUsageMonitor.java` | `adb logcat -s AppUsageMonitor \| Select-String 'OVERLAY_PERSIST'` | `adb logcat -s AppUsageMonitor \| findstr "OVERLAY_PERSIST"` |
+| `[RECURRING_OVERLAY]` | `AppUsageMonitor.java` | `adb logcat -s AppUsageMonitor \| Select-String 'RECURRING_OVERLAY'` | `adb logcat -s AppUsageMonitor \| findstr "RECURRING_OVERLAY"` |
 | `[AUTO_DISMISS_GRACE]` | `AppUsageMonitor.java` | `adb logcat -s AppUsageMonitor \| Select-String 'AUTO_DISMISS_GRACE'` | `adb logcat -s AppUsageMonitor \| findstr "AUTO_DISMISS_GRACE"` |
 | `[AUTO_DISMISS_CLEAR]` | `AppUsageMonitor.java` | `adb logcat -s AppUsageMonitor \| Select-String 'AUTO_DISMISS_CLEAR'` | `adb logcat -s AppUsageMonitor \| findstr "AUTO_DISMISS_CLEAR"` |
 | `[HOME_DISMISS]` | `ReelsInterventionService.java`, `BreakVpnService.java`, `AppUsageMonitor.java` | `adb logcat \| Select-String '\[HOME_DISMISS\]'` | `adb logcat \| findstr "[HOME_DISMISS]"` |
@@ -553,13 +580,18 @@ JS logs use `console.log('[Prefix] message')` so you can grep Metro output.
 | Prefix | File | What it covers |
 |--------|------|----------------|
 | `[Home]` | `components/Home/home.js` | Stats loading, scroll budget init/polling, monitoring start, navigation |
+| `[UsageAccessPrompt]` | `components/Home/UsageAccessPrompt.js` | Opening Usage Access settings from Home |
+| `[LaunchLink]` | `components/shared/launchLink.js` | Launch deep link already used or discarded |
+| `[Browser]` | `components/Browser/BrowserScreen.js` | Unsupported platform in a link, failed page loads |
 | `[useDigitalWellbeing]` | `components/Home/useDigitalWellbeing.js` | Cache hits/misses, fetch duration, raw stat values, top apps count |
 | `[Customize]` | `components/Customize/customize.js` | Settings load/save, toggle states, preview actions, preset selection |
 | `[SettingsLock]` | `components/Customize/useSettingsLock.js`, `SettingsLockGate.js`, `SettingsLockSection.js` | Settings Change Lock UI: state refresh, mark-dirty, exit→startLock, enable/duration changes |
-| `[ModeGate]` | `components/shared/useDefaultModeGate.js`, `components/shared/ModeGateBanner.js` | Default-mode gate: base settings are editable only in Default mode. Logs each gate check (`editable=… activeMode='…'`) and the user's confirmed switch back to Default. Pairs with the native `[MODE_GATE]` tag, which logs the writes it blocks. |
+| `[DeletionPhrase]` | `components/Customize/DeletionPhraseSection.js` | Typed-phrase deletion safeguard UI: enable/disable/change state transitions. Phrase values are never logged. |
+| `[KeepProtection]` | `components/Customize/useAccessibilityGuard.js`, `KeepProtectionSection.js` | "Keep protection on" state read/save and the notification permission result |
 | `[PermissionsScreen]` | `components/Permissions/PermissionsScreen.js` | Permission request flow, screen advancement |
-| `[ModesScreen]` | `components/Modes/ModesScreen.js` | Modes list: load, activate/deactivate toggle, save/delete |
-| `[ModeEditor]` | `components/Modes/ModeEditorModal.js` | Mode editor: App Open Intercept add/remove app actions, unsaved-changes discard guard |
+| `[ModesScreen]` | `components/Modes/ModesScreen.js` | Modes list: load, activate/deactivate toggle, metadata save/delete |
+| `[ModeMeta]` | `components/Modes/ModeMetaSheet.js` | Mode metadata sheet (name/icon/color/schedule): save, unsaved-changes discard guard |
+| `[ActiveModeSettings]` | `components/shared/activeModeSettings.js` | Writes home-screen edits into the ACTIVE mode's overrides (per-app policy + forced-pause) via saveModes |
 | `[TimePicker]` | `components/shared/TimePickerSheet.js` | Schedule time picker sheet: confirmed time (logged as the stored 24h `HH:mm`) |
 | `[BlockerInterstitial]` | `components/BlockerInterstitial/BlockerInterstitial.tsx` | Overlay mount, countdown, button taps, budget-exhausted variant |
 | `[App]` | `App.tsx` | Root navigation, modal state, event listener setup |
@@ -716,9 +748,20 @@ adb logcat -s AppUsageMonitor VPNModule BreakVpnService REELS_WATCH > session_lo
 | `free_break_start_time` | long | `0` | Epoch ms when the current break started (0 = no active break) |
 | `free_break_last_used_date` | String | `""` | "yyyy-MM-dd" of last break usage; resets at midnight (new calendar day) |
 | `content_filter_enabled` | boolean | `true` | Browser omnibar filter toggle (default on when never set; turn off in Customize) — read by `BrowserBarContentFilter` |
+| `uninstall_phrase_enabled` | boolean | `false` | Feature toggle: require the typed phrase after the uninstall pause. |
+| `uninstall_phrase` | String | `""` | The stored phrase (trimmed). Never logged. |
+| `uninstall_phrase_disable_request_at` | long | `0` | Epoch ms of the first "turn off phrase" attempt; drives the 1h wait + 15min window (PhraseDisableGate). |
+| `uninstall_phrase_change_request_at` | long | `0` | Epoch ms of the first "change phrase" attempt; drives the same 1h wait + 15min window. |
 | `uninstall_lock_enabled` | boolean | `false` | Feature toggle: show the 30s lock-in overlay on the Break uninstall screen (`[UNINSTALL_WATCH]`) |
 | `uninstall_lock_consent_version` | String | `""` | Consent version the user accepted for uninstall lock (current: `2026-05-12-v1`) |
 | `uninstall_lock_consent_at` | long | `0` | Epoch ms when uninstall-lock consent was given |
+| `acc_guard_enabled` | boolean | `false` | Opt-in "Keep protection on" toggle (`ACC_GUARD`). Nothing below acts while it is off. |
+| `acc_guard_consent_version` | String | `""` | Consent text version the user accepted (current: `2026-12-20-v2`) |
+| `acc_guard_consent_at` | long | `0` | Epoch ms of that consent |
+| `acc_guard_seen_on` | boolean | `false` | The accessibility service has been on at least once, so "off" is a change and not first setup |
+| `acc_guard_last_notified_at` | long | `0` | Epoch ms of the last reminder; removed when the service is back or the toggle is turned off |
+| `acc_guard_restore_window_at` | long | `0` | Start of the current 10-minute turn-on window |
+| `acc_guard_restore_count` | int | `0` | Turn-ons used in that window (max 3) |
 | `intercept_settings` | String (JSON) | `"{}"` | Per-app intercept overlay config: `{"com.pkg": {"message": "...", "delay_secs": 15, "popup_delay_min": 10}}`. `popup_delay_min` = `Integer.MAX_VALUE` means "once per open". Falls back to global values when absent. |
 | `settings_lock_enabled` | boolean | `false` | Feature toggle: opt-in Settings Change Lock (`[SETTINGS_LOCK]`). When on, each scope locks after the user edits & leaves it. |
 | `settings_lock_duration_ms` | long | `86400000` (24h) | How long a scope stays read-only after an edit, clamped 24h–7d. Picked in the Customize toggle. |

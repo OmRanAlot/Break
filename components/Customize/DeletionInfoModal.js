@@ -13,22 +13,28 @@ import { styles } from './customize.styles';
 
 const WHAT_IT_DOES = [
   'Uses the accessibility service you already granted to notice when you open Break’s App Info / uninstall screen in Android Settings.',
-  'Shows a full-screen pause for 30 seconds with reasons to keep going.',
-  'After the 30 seconds you can continue — it never permanently stops you from uninstalling.',
+  'Shows a full-screen pause for 60 seconds with reasons to keep going.',
+  'After the 60 seconds you can continue — it never permanently stops you from uninstalling.',
+  'Optionally, you can require typing a phrase you choose (stored only on this device) before you can continue.',
 ];
 
 const RISKS = [
-  'This is friction, not a lock. You can wait out the timer, turn off the accessibility service, or use safe mode to remove Break anytime.',
+  'This is friction, not a lock. You can wait out the timer, turn this off in Break after a 5-minute wait, switch off Break’s accessibility access, or use safe mode to remove Break anytime.',
   'Detection reads only the on-screen text of the Settings uninstall page to know when to show the pause — nothing else.',
   'Some phone brands label that screen differently, so on rare devices the pause may not appear.',
   'Like any accessibility feature, it depends on a permission that can read screen content; Break uses it solely to detect blocked apps and this screen.',
 ];
 
-const DeletionInfoModal = ({ visible, onCancel, onConfirm }) => (
+const DeletionInfoModal = ({
+  visible,
+  onCancel,
+  onConfirm,
+  animationType = 'fade',
+}) => (
   <Modal
     visible={visible}
     transparent
-    animationType="fade"
+    animationType={animationType}
     onRequestClose={onCancel}
   >
     <View style={styles.infoModalOverlay}>
@@ -60,10 +66,10 @@ const DeletionInfoModal = ({ visible, onCancel, onConfirm }) => (
 
           <Text style={styles.infoModalSectionHeading}>Your privacy</Text>
           <Text style={styles.infoModalPrivacy}>
-            Break collects no data at all. It cannot — the app has no server and
-            makes no network connection whatsoever, so there is no way for any
-            of this to ever leave your phone. Everything stays in local settings
-            on your device. Nothing is collected, nothing is sent.
+            Your choices are stored only on this phone, and nothing from this
+            feature is sent anywhere. Break has no account and no server of its
+            own. Only Break’s in-app browser goes online, to open the sites you
+            visit.
           </Text>
         </ScrollView>
 

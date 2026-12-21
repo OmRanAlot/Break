@@ -26,6 +26,16 @@ export const INSTAGRAM_CSS = `
 `;
 
 export const YOUTUBE_CSS = `
+  /* Mobile site (m.youtube.com) — what the in-app browser is actually served.
+     Verified against the live DOM 2026-12-19. */
+  /* Shorts tab in the bottom bar */
+  ytm-pivot-bar-item-renderer:has(.pivot-shorts) { display: none !important; }
+
+  /* Shorts shelves and tiles in search results and feeds */
+  grid-shelf-view-model:has(ytm-shorts-lockup-view-model) { display: none !important; }
+  ytm-shorts-lockup-view-model { display: none !important; }
+
+  /* Desktop site */
   /* Remove Shorts shelf on homepage */
   ytd-reel-shelf-renderer { display: none !important; }
 

@@ -140,6 +140,15 @@ public class LaunchInterceptor {
         Log.d(TAG, "[DESTROY] LaunchInterceptor destroyed");
     }
 
+    /**
+     * True while the launch intercept overlay is on screen.
+     * Used by ReelsInterventionService to suppress the Reels "Lock In" popup
+     * so it never stacks on top of the intercept (B20).
+     */
+    public boolean isShowing() {
+        return overlayView != null;
+    }
+
     // =========================================================================
     // Fresh launch detection
     // =========================================================================

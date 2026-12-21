@@ -7,6 +7,8 @@ import android.util.Log;
 
 import com.Break.service.BreakVpnService;
 import com.Break.monitor.ServiceHelper;
+import com.Break.uninstall.PhraseDisableGate;
+import com.Break.uninstall.UninstallPhrase;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -33,6 +35,9 @@ import java.util.Set;
  * Logging: No logging — this is a constants/utility-only class.
  */
 public final class BreakPrefs {
+    public static final String KEY_ONBOARDING_STATE = "onboarding_state";
+    /** Per-app master switch inside a policy object (AppDetail "Enable"). */
+    public static final String POLICY_ENABLED = "enabled";
 
     // ── Preferences file name ────────────────────────────────────────────────
     public static final String PREFS_NAME = "Break_prefs";
@@ -49,6 +54,14 @@ public final class BreakPrefs {
     public static final String KEY_DELAY_MESSAGE = "delay_message";
     public static final String KEY_DELAY_TIME_SECONDS = "delay_time_seconds";
     public static final String KEY_POPUP_DELAY_MINUTES = "popup_delay_minutes";
+
+    // Recurring overlay (per-mode "nag" setting, lives inside a mode's
+    // setting_overrides). When the active mode enables it, the intercept overlay
+    // re-shows on a fixed interval while a mode-intercepted app stays foreground.
+    public static final String KEY_RECURRING_OVERLAY = "recurring_overlay";
+    public static final String KEY_OVERLAY_INTERVAL_SECONDS = "overlay_interval_seconds";
+    /** Default gap between recurring overlay re-shows: 5 seconds. */
+    public static final int DEFAULT_OVERLAY_INTERVAL_SECONDS = 5;
 
     // Scroll threshold (Reels intervention)
     public static final String KEY_SCROLL_THRESHOLD = "scroll_threshold";
@@ -95,6 +108,12 @@ public final class BreakPrefs {
     public static final String KEY_ACTIVE_MODE = "active_mode";
     // How the mode was activated: "manual" or "schedule"
     public static final String KEY_ACTIVE_MODE_SOURCE = "active_mode_source";
+    // Global on/off for mode start/end + persistent notifications (default true).
+    // When false, ModeNotifier suppresses every mode-related notification.
+    public static final String KEY_MODE_NOTIFS_ENABLED = "mode_notifs_enabled";
+    // Per-mode setting (inside a mode's setting_overrides): show an ongoing
+    // (non-dismissible) notification the whole time that mode is active.
+    public static final String MODE_PERSISTENT_NOTIFICATION = "persistent_notification";
 
     // ── Feature flag keys (used inside per-app policy objects) ───────────────
     public static final String FEATURE_APP_OPEN_INTERCEPT = "app_open_intercept";
@@ -201,6 +220,18 @@ public final class BreakPrefs {
     public static final String KEY_UNINSTALL_LOCK_CONSENT_VERSION = "uninstall_lock_consent_version";
     public static final String KEY_UNINSTALL_LOCK_CONSENT_AT = "uninstall_lock_consent_at";
 
+    // Optional typed-phrase confirmation after the 60s uninstall pause.
+    // Default OFF. Phrase is local-only and must NEVER be logged.
+    // Like the keys above, never include these in a "reset to defaults" routine.
+    public static final String KEY_UNINSTALL_PHRASE_ENABLED = "uninstall_phrase_enabled";
+    public static final String KEY_UNINSTALL_PHRASE = "uninstall_phrase";
+    // Epoch ms of the first "turn off" attempt; drives the 1h wait + 15min window
+    // (see PhraseDisableGate). Never wipe in a reset-to-defaults routine.
+    public static final String KEY_UNINSTALL_PHRASE_DISABLE_REQUEST_AT = "uninstall_phrase_disable_request_at";
+    // Epoch ms of the first "change phrase" attempt; drives the same 1h wait + 15min
+    // window (see PhraseDisableGate). Never wipe in a reset-to-defaults routine.
+    public static final String KEY_UNINSTALL_PHRASE_CHANGE_REQUEST_AT = "uninstall_phrase_change_request_at";
+
     // Twin-clock state for tamper detection (see UninstallLockManager).
     // request_at_wall = System.currentTimeMillis() captured at requestDelete()
     // request_at_boot = SystemClock.elapsedRealtime() captured at requestDelete()
@@ -211,7 +242,7 @@ public final class BreakPrefs {
     public static final String KEY_DELETE_REQUEST_EXPIRES_AT = "delete_request_expires_at";
     public static final String KEY_DELETE_REQUEST_BOOT_ID = "delete_request_boot_id";
 
-    public static final long UNINSTALL_LOCK_DURATION_MS = 60_000L; // 30-second delay
+    public static final long UNINSTALL_LOCK_DURATION_MS = 60_000L; // 60-second pause before Keep/Delete appear
     public static final String UNINSTALL_LOCK_CONSENT_VERSION_CURRENT = "2026-05-12-v1";
 
     // ── Configuration Cooldown ("Commitment Lock") ─────────────────────────────
@@ -233,6 +264,22 @@ public final class BreakPrefs {
     public static final long MIN_CONFIG_COOLDOWN_MS = 24L * 60 * 60 * 1000;
     /** Maximum cooldown the onboarding adjuster allows: 7 days (1 week). */
     public static final long MAX_CONFIG_COOLDOWN_MS = 7L * 24 * 60 * 60 * 1000;
+
+    // ── Keep protection on (accessibility guard) ───────────────────────────────
+    // Opt-in (default OFF). Responds when Break's accessibility service is switched off.
+    // See com.Break.accessibility.AccessibilityGuard. Times are epoch ms.
+    public static final String KEY_ACC_GUARD_ENABLED = "acc_guard_enabled";
+    public static final String KEY_ACC_GUARD_CONSENT_VERSION = "acc_guard_consent_version";
+    public static final String KEY_ACC_GUARD_CONSENT_AT = "acc_guard_consent_at";
+    /** True once the service has been on, so first-time setup is never treated as a turn-off. */
+    public static final String KEY_ACC_GUARD_SEEN_ON = "acc_guard_seen_on";
+    /** Last reminder for the current turn-off; absent while the service is on. */
+    public static final String KEY_ACC_GUARD_LAST_NOTIFIED_AT = "acc_guard_last_notified_at";
+    /** Start of the current self turn-on window, and how many were made in it. */
+    public static final String KEY_ACC_GUARD_RESTORE_WINDOW_AT = "acc_guard_restore_window_at";
+    public static final String KEY_ACC_GUARD_RESTORE_COUNT = "acc_guard_restore_count";
+    /** Change when the text in KeepProtectionInfoModal.js changes meaning. */
+    public static final String ACC_GUARD_CONSENT_VERSION_CURRENT = "2026-12-20-v2";
 
     // ── Settings Change Lock ───────────────────────────────────────────────────
     // Opt-in (default OFF, like the uninstall lock). When enabled, each settings
@@ -268,20 +315,31 @@ public final class BreakPrefs {
     public static final long MAX_SETTINGS_LOCK_GRACE_MS = 24L * 60 * 60 * 1000;
 
     // ── Content Filter double-safe disable ─────────────────────────────────────
-    // Opt-in second barrier on the browser content filter. When enabled, turning
-    // the filter OFF takes two steps separated by a full settings-lock duration:
-    //   disable #1 → filter STAYS ON, wait (lock duration) → confirm window →
-    //   disable #2 actually flips content_filter_enabled off.
-    // If the confirm window passes with no action, the pending disable is
-    // discarded and the filter stays protected. The confirm window is always
-    // CF_INTERNAL_CONFIRM_WINDOW_MS (4h). See com.Break.lock.ContentFilterGuard.
-    // CRITICAL: never wipe these keys in a "reset to defaults" routine — doing so
-    // would shortcut (or spuriously restart) an active wait.
+    // Opt-in two-layer protection for the browser content filter.
+    //
+    // Layer 1 — Double-safe toggle:
+    //   Turning it OFF is instant but starts a mandatory wait equal to the
+    //   Settings Change Lock duration. Filter stays ON during the wait.
+    //   KEY_CF_PENDING_DISABLE_AT = epoch-ms when the layer was turned off.
+    //   KEY_CF_PENDING_READY_AT   = epoch-ms when the filter disable is allowed.
+    //
+    // Layer 2 — Content filter switch:
+    //   Only disableable after the wait (state = LAYER_OFF_READY). Disabling
+    //   stamps KEY_CF_AUTO_ON_AT = now + CF_AUTO_ON_MS (12h). The filter re-
+    //   enables lazily on the next ContentFilterGuard.getState() call.
+    //
+    // CRITICAL: never wipe these keys in a "reset to defaults" routine — doing
+    // so would shortcut (or spuriously restart) an active wait/auto-on timer.
     public static final String KEY_CF_DOUBLE_SAFE_ENABLED = "content_filter_double_safe_enabled";
-    public static final String KEY_CF_PENDING_DISABLE_AT = "content_filter_pending_disable_at";
-    public static final String KEY_CF_PENDING_READY_AT = "content_filter_pending_ready_at";
+    public static final String KEY_CF_PENDING_DISABLE_AT  = "content_filter_pending_disable_at";
+    public static final String KEY_CF_PENDING_READY_AT    = "content_filter_pending_ready_at";
+    public static final String KEY_CF_AUTO_ON_AT          = "content_filter_auto_on_at";
 
-    /** Confirm window when the grace setting is "None": 4 hours. */
+    /** How long the content filter stays off before auto-reenabling: 12 hours. */
+    public static final long CF_AUTO_ON_MS = 12L * 60 * 60 * 1000;
+
+    /** @deprecated No longer used — confirm window removed. Kept for compile compat. */
+    @Deprecated
     public static final long CF_INTERNAL_CONFIRM_WINDOW_MS = 4L * 60 * 60 * 1000;
 
     // ── Default values ───────────────────────────────────────────────────────
@@ -293,6 +351,33 @@ public final class BreakPrefs {
     public static final int DEFAULT_SCROLL_ALLOWANCE_MINUTES = 5;
     public static final int DEFAULT_HOME_FEED_POST_LIMIT = 30;
     public static final int DEFAULT_SCROLL_WINDOW_MINUTES = 60;
+
+    // ── Scroll budget persistence bounds ─────────────────────────────────────
+    // Must cover every value the Customize steppers can produce (allowance 0–15,
+    // window 45–240). Previously the persist path clamped to 1–30 / 15–120, so a
+    // 0m allowance or a >120m window silently snapped back on the next reload.
+    public static final int MIN_SCROLL_ALLOWANCE_MINUTES = 0;
+    public static final int MAX_SCROLL_ALLOWANCE_MINUTES = 30;
+    public static final int MIN_SCROLL_WINDOW_MINUTES = 15;
+    public static final int MAX_SCROLL_WINDOW_MINUTES = 240;
+
+    /**
+     * Mode JSON key holding per-app forced-pause durations:
+     * {@code {"app_delay_overrides": {"com.instagram.android": 30, ...}}}.
+     * Written by AppDetail (via activeModeSettings.js) so each app keeps its own
+     * delay inside a mode instead of every app sharing one mode-wide value.
+     */
+    public static final String MODE_APP_DELAY_OVERRIDES = "app_delay_overrides";
+
+    /** Clamps a scroll allowance to the persisted range. */
+    public static int clampScrollAllowance(int minutes) {
+        return Math.max(MIN_SCROLL_ALLOWANCE_MINUTES, Math.min(MAX_SCROLL_ALLOWANCE_MINUTES, minutes));
+    }
+
+    /** Clamps a scroll window to the persisted range. */
+    public static int clampScrollWindow(int minutes) {
+        return Math.max(MIN_SCROLL_WINDOW_MINUTES, Math.min(MAX_SCROLL_WINDOW_MINUTES, minutes));
+    }
 
     // ── Accessor ─────────────────────────────────────────────────────────────
 
@@ -481,15 +566,21 @@ public final class BreakPrefs {
     /**
      * Effective overlay countdown for one app.
      *
-     * Resolution: active mode setting_override → per-app delay_secs → global base.
-     * The active mode is the OUTERMOST layer by design: while a mode is on it
-     * "takes over", so a mode that pins delay_time_seconds overrides even a
-     * per-app override the user set in AppDetail. Base settings are only editable
-     * in Default mode anyway (see {@link #isBaseSettingsEditable}), so a per-app
-     * value can never have been set while the mode was active.
+     * Resolution: active mode's per-app delay (app_delay_overrides) → active
+     * mode's mode-wide delay_time_seconds → per-app delay_secs → global base.
+     *
+     * The active mode stays the OUTERMOST layer, but within it a per-app value
+     * (what AppDetail saves) beats the mode-wide one. Previously AppDetail wrote
+     * the mode-wide value, so saving app B's delay silently replaced app A's.
      */
     public static int getEffectiveDelaySecs(Context context, String packageName) {
-        // 1. Active mode's setting_overrides win outright.
+        // 0. Active mode's per-app delay — the value AppDetail saved for this app.
+        Integer modeAppDelay = getModeAppDelayOverride(context, packageName);
+        if (modeAppDelay != null) {
+            return clampDelaySecs(modeAppDelay);
+        }
+
+        // 1. Active mode's mode-wide setting_overrides.
         Integer modeOverride = getModeSettingOverrideInt(context, KEY_DELAY_TIME_SECONDS);
         if (modeOverride != null) {
             return clampDelaySecs(modeOverride);
@@ -511,6 +602,36 @@ public final class BreakPrefs {
 
         // 3. Global base pref.
         return getGlobalDelaySecs(context);
+    }
+
+    /**
+     * Effective intercept-overlay message for an app.
+     *
+     * Precedence (most specific wins): active-mode custom message →
+     * per-app intercept message → global delay_message → built-in fallback.
+     */
+    public static String getEffectiveMessage(Context context, String packageName) {
+        // 1. Active mode custom message wins.
+        String modeMsg = getModeSettingOverrideString(context, KEY_DELAY_MESSAGE);
+        if (modeMsg != null) {
+            return modeMsg;
+        }
+
+        // 2. Per-app message.
+        JSONObject perApp = getAppInterceptSettings(context, packageName);
+        String perAppMsg = perApp.optString("message", "");
+        if (perAppMsg != null && !perAppMsg.trim().isEmpty()) {
+            return perAppMsg;
+        }
+
+        // 3. Global delay_message.
+        String global = get(context).getString(KEY_DELAY_MESSAGE, "");
+        if (global != null && !global.trim().isEmpty()) {
+            return global;
+        }
+
+        // 4. Built-in fallback.
+        return "Is this intentional?";
     }
 
     /**
@@ -562,6 +683,12 @@ public final class BreakPrefs {
         // Check active mode overrides first
         String activeMode = prefs.getString(KEY_ACTIVE_MODE, "");
         if (activeMode != null && !activeMode.isEmpty()) {
+            // The app's master "Enable" switch in this mode turns every feature off (B24).
+            if (Boolean.FALSE.equals(getModeFeatureOverride(context, activeMode, packageName, POLICY_ENABLED))) {
+                Log.d(TAG, "[POLICY] isFeatureEnabled pkg=" + packageName + " feature=" + featureKey
+                        + " → false (app disabled in mode '" + activeMode + "')");
+                return false;
+            }
             Boolean modeOverride = getModeFeatureOverride(context, activeMode, packageName, featureKey);
             if (modeOverride != null) {
                 Log.d(TAG, "[POLICY] isFeatureEnabled pkg=" + packageName + " feature=" + featureKey
@@ -572,7 +699,9 @@ public final class BreakPrefs {
 
         // Fall through to base policy
         Map<String, Boolean> policy = getAppPolicy(context, packageName);
-        boolean enabled = Boolean.TRUE.equals(policy.get(featureKey));
+        // Absent means enabled: policies saved before the switch existed have no such key.
+        boolean enabled = Boolean.TRUE.equals(policy.get(featureKey))
+                && !Boolean.FALSE.equals(policy.get(POLICY_ENABLED));
         Log.d(TAG, "[POLICY] isFeatureEnabled pkg=" + packageName + " feature=" + featureKey
                 + " → " + enabled + " (base policy)");
         return enabled;
@@ -620,6 +749,37 @@ public final class BreakPrefs {
     }
 
     /**
+     * Returns the active mode's per-app forced-pause override for one package,
+     * or null when no mode is active or the mode has no entry for it.
+     * Logging: [POLICY]
+     */
+    public static Integer getModeAppDelayOverride(Context context, String packageName) {
+        SharedPreferences prefs = get(context);
+        String activeMode = prefs.getString(KEY_ACTIVE_MODE, "");
+        if (activeMode == null || activeMode.isEmpty() || packageName == null) {
+            return null;
+        }
+        try {
+            JSONObject modes = new JSONObject(prefs.getString(KEY_MODES, "{}"));
+            JSONObject mode = modes.optJSONObject(activeMode);
+            if (mode == null) {
+                return null;
+            }
+            JSONObject perApp = mode.optJSONObject(MODE_APP_DELAY_OVERRIDES);
+            if (perApp == null || !perApp.has(packageName)) {
+                return null;
+            }
+            int value = perApp.getInt(packageName);
+            Log.d(TAG, "[POLICY] mode app delay override pkg=" + packageName
+                    + " → " + value + "s (from mode '" + activeMode + "')");
+            return value;
+        } catch (JSONException e) {
+            Log.w(TAG, "[POLICY] Error reading mode app delay override: " + e.getMessage());
+            return null;
+        }
+    }
+
+    /**
      * Returns the effective value of a global setting, considering mode overrides.
      * Resolution: active mode setting_overrides → base SharedPreferences →
      * defaultValue.
@@ -642,41 +802,32 @@ public final class BreakPrefs {
     public static final String MODE_DEFAULT = "default";
 
     /**
-     * True when the base settings (Customize screen + per-app AppDetail screen)
-     * may be written.
+     * ALWAYS TRUE. The former "base settings are editable only in Default mode"
+     * lock has been removed: the home-screen settings now write directly into the
+     * ACTIVE mode's overrides (see the RN AppDetail / Customize save paths), so a
+     * write can never be masked by the active mode — there is nothing to gate.
      *
-     * While a real mode is active, that mode's overrides "take over" the app's
-     * behaviour. Letting the user edit the base settings underneath would be a
-     * lie: the edits would be silently masked by the mode and appear to do
-     * nothing. So base settings are writable ONLY in Default mode; the UI tells
-     * the user to switch back to Default, and every native setter enforces it.
-     *
-     * The Modes screen itself is deliberately NOT gated — that is where a mode's
-     * own overrides are configured. Neither are the safety features (uninstall
-     * lock, settings lock, content-filter double-safe), which carry their own
-     * deliberate friction and must not become bypassable by toggling a mode.
+     * Kept as a returning-true stub so any residual caller (native setter guards,
+     * the {@code getBaseSettingsEditable} bridge) keeps compiling and behaves as
+     * "always editable". Safety features (uninstall lock, settings lock,
+     * content-filter double-safe) carry their own independent friction and are
+     * unaffected by this method either way.
      *
      * Logging: [MODE_GATE]
      */
     public static boolean isBaseSettingsEditable(Context context) {
-        String activeMode = getActiveMode(context);
-        return activeMode == null || activeMode.isEmpty() || MODE_DEFAULT.equals(activeMode);
+        return true;
     }
 
     /**
-     * Gate helper for native setters. Returns true when the write may proceed;
-     * logs and returns false when a non-default mode owns the settings.
+     * ALWAYS TRUE. See {@link #isBaseSettingsEditable(Context)} — the base-settings
+     * lock is removed. Retained so existing guard call sites keep compiling; every
+     * write now proceeds.
      *
-     * @param operation Short name of the blocked write, for the log line.
+     * @param operation Short name of the write, for parity with old call sites.
      */
     public static boolean assertBaseSettingsEditable(Context context, String operation) {
-        if (isBaseSettingsEditable(context)) {
-            return true;
-        }
-        Log.w(TAG, "[MODE_GATE] BLOCKED '" + operation + "' — mode '"
-                + getActiveMode(context) + "' is active. Base settings are editable"
-                + " only in Default mode.");
-        return false;
+        return true;
     }
 
     /**
@@ -723,6 +874,37 @@ public final class BreakPrefs {
     }
 
     /**
+     * Whether mode notifications (start/end + persistent) are globally enabled.
+     * Defaults to true so users are informed when a mode auto-switches.
+     */
+    public static boolean isModeNotifsEnabled(Context context) {
+        return get(context).getBoolean(KEY_MODE_NOTIFS_ENABLED, true);
+    }
+
+    /** Sets the global mode-notifications toggle. */
+    public static void setModeNotifsEnabled(Context context, boolean enabled) {
+        get(context).edit().putBoolean(KEY_MODE_NOTIFS_ENABLED, enabled).apply();
+    }
+
+    /**
+     * Whether the given mode opts into an ongoing "active" notification via its
+     * setting_overrides.persistent_notification flag. Defaults to false.
+     */
+    public static boolean isModePersistentNotification(Context context, String modeId) {
+        try {
+            JSONObject modes = getModes(context);
+            if (!modes.has(modeId)) return false;
+            JSONObject mode = modes.getJSONObject(modeId);
+            if (!mode.has("setting_overrides") || mode.isNull("setting_overrides")) return false;
+            JSONObject settings = mode.getJSONObject("setting_overrides");
+            return settings.optBoolean(MODE_PERSISTENT_NOTIFICATION, false);
+        } catch (JSONException e) {
+            Log.w(TAG, "[MODE] isModePersistentNotification error: " + e.getMessage());
+            return false;
+        }
+    }
+
+    /**
      * Returns the feature override value from a specific mode for a specific
      * app+feature.
      * Returns null if the mode doesn't override this feature (caller should fall
@@ -755,6 +937,64 @@ public final class BreakPrefs {
      */
     public static String getActiveMode(Context context) {
         return get(context).getString(KEY_ACTIVE_MODE, "");
+    }
+
+    /**
+     * Returns the active mode's setting_overrides JSONObject, or null when no mode
+     * is active or the active mode declares no overrides.
+     */
+    private static JSONObject getActiveModeSettingOverrides(Context context) {
+        String activeMode = getActiveMode(context);
+        if (activeMode == null || activeMode.isEmpty())
+            return null;
+        try {
+            JSONObject modes = getModes(context);
+            if (!modes.has(activeMode))
+                return null;
+            JSONObject mode = modes.getJSONObject(activeMode);
+            if (!mode.has("setting_overrides") || mode.isNull("setting_overrides"))
+                return null;
+            return mode.getJSONObject("setting_overrides");
+        } catch (JSONException e) {
+            Log.w(TAG, "[MODE] Error reading active mode setting_overrides: " + e.getMessage());
+            return null;
+        }
+    }
+
+    // NOTE: a private duplicate of getModeSettingOverrideInt(Context, String) used
+    // to live here and broke compilation; callers now use the public version
+    // above, which has identical semantics (null = no override) plus logging.
+
+    /**
+     * Active mode's String override for {@code key}, or null when absent/blank.
+     */
+    private static String getModeSettingOverrideString(Context context, String key) {
+        JSONObject overrides = getActiveModeSettingOverrides(context);
+        if (overrides == null || !overrides.has(key))
+            return null;
+        String value = overrides.optString(key, "");
+        return (value != null && !value.trim().isEmpty()) ? value : null;
+    }
+
+    /**
+     * True when the active mode requests a repeating intervention overlay
+     * (setting_overrides.recurring_overlay). Default false.
+     */
+    public static boolean isRecurringOverlayEnabled(Context context) {
+        JSONObject overrides = getActiveModeSettingOverrides(context);
+        return overrides != null && overrides.optBoolean(KEY_RECURRING_OVERLAY, false);
+    }
+
+    /**
+     * Gap (seconds) between recurring overlay re-shows for the active mode.
+     * Clamped to [1, 300]; falls back to {@link #DEFAULT_OVERLAY_INTERVAL_SECONDS}.
+     */
+    public static int getRecurringOverlayIntervalSecs(Context context) {
+        JSONObject overrides = getActiveModeSettingOverrides(context);
+        int value = overrides != null
+                ? overrides.optInt(KEY_OVERLAY_INTERVAL_SECONDS, DEFAULT_OVERLAY_INTERVAL_SECONDS)
+                : DEFAULT_OVERLAY_INTERVAL_SECONDS;
+        return Math.max(1, Math.min(300, value));
     }
 
     // ── Migration ────────────────────────────────────────────────────────────
@@ -827,7 +1067,7 @@ public final class BreakPrefs {
      * the baseline per-app policies so users configure everything through modes.
      */
     // Version key — bump this to force re-creation of default modes on next launch
-    private static final int DEFAULT_MODES_VERSION = 2;
+    private static final int DEFAULT_MODES_VERSION = 3;
     private static final String KEY_DEFAULT_MODES_VERSION = "default_modes_version";
 
     public static void createDefaultModesIfNeeded(Context context) {
@@ -835,6 +1075,12 @@ public final class BreakPrefs {
         int currentVersion = prefs.getInt(KEY_DEFAULT_MODES_VERSION, 0);
         if (currentVersion >= DEFAULT_MODES_VERSION)
             return;
+
+        // An upgrade must not replace a user's existing modes.
+        if (!getModes(context).toString().equals("{}")) {
+            prefs.edit().putInt(KEY_DEFAULT_MODES_VERSION, DEFAULT_MODES_VERSION).apply();
+            return;
+        }
 
         // Mark version immediately to prevent re-runs
         prefs.edit().putInt(KEY_DEFAULT_MODES_VERSION, DEFAULT_MODES_VERSION).apply();
@@ -869,6 +1115,9 @@ public final class BreakPrefs {
             defaultTikTok.put(FEATURE_LAUNCH_POPUP, true);
             defaultPolicies.put("com.zhiliaoapp.musically", defaultTikTok);
             defaultMode.put("policy_overrides", defaultPolicies);
+            if (com.Break.onboarding.OnboardingStore.isFreshSetup(context)) {
+                defaultMode.put("policy_overrides", new JSONObject());
+            }
             defaultMode.put("setting_overrides", new JSONObject());
             modes.put("default", defaultMode);
 
@@ -918,14 +1167,52 @@ public final class BreakPrefs {
             bedPolicies.put("com.zhiliaoapp.musically", bedTikTok);
             bedtime.put("policy_overrides", bedPolicies);
             JSONObject bedSettings = new JSONObject();
-            bedSettings.put("delay_time_seconds", 20);
+            bedSettings.put("delay_time_seconds", 15);
+            bedSettings.put("delay_message", "It's bedtime. Put the phone down.");
+            bedSettings.put(KEY_RECURRING_OVERLAY, true);
+            bedSettings.put(KEY_OVERLAY_INTERVAL_SECONDS, DEFAULT_OVERLAY_INTERVAL_SECONDS);
             bedtime.put("setting_overrides", bedSettings);
             JSONObject schedule = new JSONObject();
             schedule.put("start_time", "22:00");
             schedule.put("end_time", "07:00");
             schedule.put("days", new org.json.JSONArray(new int[] { 0, 1, 2, 3, 4, 5, 6 }));
             bedtime.put("schedule", schedule);
+            if (com.Break.onboarding.OnboardingStore.isFreshSetup(context)) {
+                // A missing schedule is the existing disabled-schedule representation.
+                bedtime.remove("schedule");
+            }
             modes.put("bedtime", bedtime);
+
+            // Testing: a throwaway mode for verifying the schedule timers yourself.
+            // Ships with a near-future schedule (starts ~2 min from now, ends ~2 min
+            // later) so you can watch it auto-switch ON and auto-switch back to
+            // default. Re-arm a fresh window anytime via the editor's "Quick test"
+            // button. Short 5s delay + persistent notification make the timers
+            // obvious while testing.
+            JSONObject testing = new JSONObject();
+            testing.put("name", "Testing");
+            testing.put("icon", "focus");
+            testing.put("color", "#2196F3");
+            JSONObject testPolicies = new JSONObject();
+            JSONObject testIg = new JSONObject();
+            testIg.put(FEATURE_APP_OPEN_INTERCEPT, true);
+            testPolicies.put("com.instagram.android", testIg);
+            testing.put("policy_overrides", testPolicies);
+            JSONObject testSettings = new JSONObject();
+            testSettings.put("delay_time_seconds", 5);
+            testSettings.put(MODE_PERSISTENT_NOTIFICATION, true);
+            testing.put("setting_overrides", testSettings);
+            JSONObject testSchedule = new JSONObject();
+            testSchedule.put("start_time", hhmmFromNow(2));
+            testSchedule.put("end_time", hhmmFromNow(4));
+            testSchedule.put("days", new org.json.JSONArray(new int[] { 0, 1, 2, 3, 4, 5, 6 }));
+            testing.put("schedule", testSchedule);
+            if (com.Break.onboarding.OnboardingStore.isFreshSetup(context)) {
+                // B23: on a new install this window opened ~2 min into onboarding and
+                // blocked it from finishing. "Quick test" in the editor still arms one.
+                testing.remove("schedule");
+            }
+            modes.put("testing", testing);
 
             saveModes(context, modes);
 
@@ -939,6 +1226,18 @@ public final class BreakPrefs {
         } catch (JSONException e) {
             Log.e(TAG, "[MODE] Failed to create default modes: " + e.getMessage());
         }
+    }
+
+    /**
+     * Returns an "HH:mm" string for {@code minutes} from now (24h clock, wraps at
+     * midnight). Used to seed the Testing mode's near-future schedule.
+     */
+    public static String hhmmFromNow(int minutes) {
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.add(java.util.Calendar.MINUTE, minutes);
+        return String.format(java.util.Locale.US, "%02d:%02d",
+                cal.get(java.util.Calendar.HOUR_OF_DAY),
+                cal.get(java.util.Calendar.MINUTE));
     }
 
     // ── Sync helper ──────────────────────────────────────────────────────────
@@ -1061,10 +1360,10 @@ public final class BreakPrefs {
 
     /**
      * Browser bar / blocked-domain redirects (via {@link ReelsInterventionService}).
-     * Default true; Customize switch can turn it off without revoking accessibility permission.
+     * Opt-in: an absent preference is disabled. Explicitly saved choices are preserved.
      */
     public static boolean isContentFilterEnabled(Context context) {
-        return get(context).getBoolean(KEY_CONTENT_FILTER_ENABLED, true);
+        return get(context).getBoolean(KEY_CONTENT_FILTER_ENABLED, false);
     }
 
     /** Enables or disables the browser content filter. */
@@ -1086,6 +1385,195 @@ public final class BreakPrefs {
     /** Enables or disables the deletion-prevention lock screen. */
     public static void setUninstallLockEnabled(Context context, boolean enabled) {
         get(context).edit().putBoolean(KEY_UNINSTALL_LOCK_ENABLED, enabled).apply();
+    }
+
+    /**
+     * Whether the optional "type a phrase to delete" step is required after the
+     * uninstall pause. Default false (existing behavior unchanged). Never
+     * returns true when no usable phrase is stored, so an unsatisfiable
+     * requirement can't lock the user out.
+     */
+    public static boolean isUninstallPhraseRequired(Context context) {
+        SharedPreferences prefs = get(context);
+        return prefs.getBoolean(KEY_UNINSTALL_PHRASE_ENABLED, false)
+                && UninstallPhrase.isValid(prefs.getString(KEY_UNINSTALL_PHRASE, ""));
+    }
+
+    /** Raw toggle value (ignores phrase validity) — used by the settings UI. */
+    public static boolean getUninstallPhraseToggle(Context context) {
+        return get(context).getBoolean(KEY_UNINSTALL_PHRASE_ENABLED, false);
+    }
+
+    /**
+     * Returns the stored (trimmed) phrase, or "" if unset. Callers MUST NOT log it.
+     */
+    public static String getUninstallPhrase(Context context) {
+        return UninstallPhrase.normalize(get(context).getString(KEY_UNINSTALL_PHRASE, ""));
+    }
+
+    /**
+     * Stores the trimmed phrase. A blank phrase is rejected (returns false) and
+     * changes nothing. Returns true if persisted. The value is never logged.
+     *
+     * When the requirement is already on (locked), direct saves are refused —
+     * use {@link #changeUninstallPhrase(Context, String, String)} with the 1-hour
+     * gate instead. Saving while the requirement is off stays free so first-time
+     * setup and the enable flow work normally.
+     */
+    public static boolean setUninstallPhrase(Context context, String phrase) {
+        if (isUninstallPhraseChangeLocked(context)) {
+            return false;
+        }
+        String normalized = UninstallPhrase.normalize(phrase);
+        if (normalized.isEmpty()) {
+            return false;
+        }
+        get(context).edit().putString(KEY_UNINSTALL_PHRASE, normalized).apply();
+        return true;
+    }
+
+    /**
+     * Turns the phrase requirement ON. Rejected (false) when no usable phrase is
+     * stored. There is deliberately NO plain "turn off" setter: disabling only
+     * happens through {@link #confirmUninstallPhraseDisable(Context)} after the
+     * 1-hour wait ({@link PhraseDisableGate}).
+     */
+    public static boolean enableUninstallPhrase(Context context) {
+        if (!UninstallPhrase.isValid(get(context).getString(KEY_UNINSTALL_PHRASE, ""))) {
+            return false;
+        }
+        get(context).edit()
+                .putBoolean(KEY_UNINSTALL_PHRASE_ENABLED, true)
+                .remove(KEY_UNINSTALL_PHRASE_DISABLE_REQUEST_AT)
+                .apply();
+        return true;
+    }
+
+    /**
+     * Returns the live disable-request timestamp (epoch ms), or 0 if none. An
+     * expired request (1h wait + 15min window elapsed) is cleared, so the
+     * safeguard stays on and the next attempt restarts the wait.
+     */
+    public static long getUninstallPhraseDisableRequestAt(Context context) {
+        long at = get(context).getLong(KEY_UNINSTALL_PHRASE_DISABLE_REQUEST_AT, 0L);
+        if (at != 0L
+                && PhraseDisableGate.stateOf(at, System.currentTimeMillis()) == PhraseDisableGate.State.NONE) {
+            get(context).edit().remove(KEY_UNINSTALL_PHRASE_DISABLE_REQUEST_AT).apply();
+            return 0L;
+        }
+        return at;
+    }
+
+    /**
+     * Starts the disable wait if none is live (idempotent while one is live) and
+     * returns the request timestamp.
+     */
+    public static long requestUninstallPhraseDisable(Context context) {
+        long at = getUninstallPhraseDisableRequestAt(context);
+        if (at == 0L) {
+            at = System.currentTimeMillis();
+            get(context).edit().putLong(KEY_UNINSTALL_PHRASE_DISABLE_REQUEST_AT, at).apply();
+        }
+        return at;
+    }
+
+    /**
+     * Actually turns the requirement off. Succeeds ONLY while the request is in
+     * its READY window; otherwise returns false and changes nothing.
+     * Also clears any pending change request so it cannot carry over.
+     */
+    public static boolean confirmUninstallPhraseDisable(Context context) {
+        long at = getUninstallPhraseDisableRequestAt(context);
+        if (PhraseDisableGate.stateOf(at, System.currentTimeMillis()) != PhraseDisableGate.State.READY) {
+            return false;
+        }
+        get(context).edit()
+                .putBoolean(KEY_UNINSTALL_PHRASE_ENABLED, false)
+                .remove(KEY_UNINSTALL_PHRASE_DISABLE_REQUEST_AT)
+                .remove(KEY_UNINSTALL_PHRASE_CHANGE_REQUEST_AT)
+                .apply();
+        return true;
+    }
+
+    // ── Phrase change gate ────────────────────────────────────────────────────
+
+    /**
+     * True when the requirement is on AND a valid phrase is stored, meaning the
+     * phrase cannot be changed via {@link #setUninstallPhrase} directly — the
+     * caller must use the gated {@link #changeUninstallPhrase} path instead.
+     */
+    public static boolean isUninstallPhraseChangeLocked(Context context) {
+        return getUninstallPhraseToggle(context)
+                && UninstallPhrase.isValid(get(context).getString(KEY_UNINSTALL_PHRASE, ""));
+    }
+
+    /**
+     * Returns the live change-request timestamp (epoch ms), or 0 if none.
+     * An expired request is cleared and 0 is returned.
+     */
+    public static long getUninstallPhraseChangeRequestAt(Context context) {
+        long at = get(context).getLong(KEY_UNINSTALL_PHRASE_CHANGE_REQUEST_AT, 0L);
+        if (at != 0L
+                && PhraseDisableGate.stateOf(at, System.currentTimeMillis()) == PhraseDisableGate.State.NONE) {
+            get(context).edit().remove(KEY_UNINSTALL_PHRASE_CHANGE_REQUEST_AT).apply();
+            return 0L;
+        }
+        return at;
+    }
+
+    /**
+     * Starts the change wait if none is live (idempotent while one is live) and
+     * returns the request timestamp.
+     */
+    public static long requestUninstallPhraseChange(Context context) {
+        long at = getUninstallPhraseChangeRequestAt(context);
+        if (at == 0L) {
+            at = System.currentTimeMillis();
+            get(context).edit().putLong(KEY_UNINSTALL_PHRASE_CHANGE_REQUEST_AT, at).apply();
+        }
+        return at;
+    }
+
+    /** Result codes for {@link #changeUninstallPhrase}. */
+    public enum ChangeResult {
+        OK,
+        NOT_READY,
+        WRONG_CURRENT,
+        BLANK,
+        SAME
+    }
+
+    /**
+     * Atomically replaces the stored phrase. Enforces:
+     * 1. The change gate must be in its READY window.
+     * 2. {@code typedCurrent} must match the stored phrase (case-sensitive).
+     * 3. {@code newPhrase} must be non-blank after trimming.
+     * 4. {@code newPhrase} must differ from the stored phrase.
+     * On {@link ChangeResult#OK} the new phrase is saved and the change request
+     * is cleared. Neither phrase value is ever logged.
+     */
+    public static ChangeResult changeUninstallPhrase(
+            Context context, String typedCurrent, String newPhrase) {
+        long at = getUninstallPhraseChangeRequestAt(context);
+        if (PhraseDisableGate.stateOf(at, System.currentTimeMillis()) != PhraseDisableGate.State.READY) {
+            return ChangeResult.NOT_READY;
+        }
+        String current = getUninstallPhrase(context);
+        if (!UninstallPhrase.matches(current, typedCurrent)) {
+            return ChangeResult.WRONG_CURRENT;
+        }
+        String normalized = UninstallPhrase.normalize(newPhrase);
+        if (normalized.isEmpty()) {
+            return ChangeResult.BLANK;
+        }
+        if (normalized.equals(current)) {
+            return ChangeResult.SAME;
+        }
+        get(context).edit()
+                .putString(KEY_UNINSTALL_PHRASE, normalized)
+                .remove(KEY_UNINSTALL_PHRASE_CHANGE_REQUEST_AT)
+                .apply();
+        return ChangeResult.OK;
     }
 
     // ── Mindful Viewing Coach helpers ─────────────────────────────────────────

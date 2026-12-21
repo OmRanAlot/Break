@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
-import ModeEditorModal from './ModeEditorModal';
+import ModeMetaSheet from './ModeMetaSheet';
 import ModeIcon from '../shared/ModeIcons';
 import { styles, L } from './ModesScreen.styles';
 
@@ -54,13 +54,47 @@ const DEFAULT_MODES = {
         reels_detection: true,
       },
     },
-    setting_overrides: { delay_time_seconds: 20 },
+    setting_overrides: {
+      delay_time_seconds: 15,
+      delay_message: "It's bedtime. Put the phone down.",
+      recurring_overlay: true,
+      overlay_interval_seconds: 5,
+    },
     schedule: {
       start_time: '22:00',
       end_time: '07:00',
       days: [0, 1, 2, 3, 4, 5, 6],
     },
   },
+  // Throwaway mode for testing the schedule timers yourself. Use the editor's
+  // "Quick test" button to arm a fresh near-future window, then watch it switch
+  // on and back to default. The native default seeds a near-future schedule on
+  // first install; this JS fallback is only used if native modes are empty.
+  testing: {
+    name: 'Testing',
+    icon: 'focus',
+    color: '#2196F3',
+    enabled: false,
+    policy_overrides: {
+      'com.instagram.android': { app_open_intercept: true },
+    },
+    setting_overrides: { delay_time_seconds: 5, persistent_notification: true },
+    schedule: {
+      start_time: '00:00',
+      end_time: '00:02',
+      days: [0, 1, 2, 3, 4, 5, 6],
+    },
+  },
+};
+
+// Formats a 24h "HH:mm" string as a 12-hour "h:mm AM/PM" label for display.
+const formatTime12 = hhmm => {
+  const [h, m] = (hhmm || '').split(':').map(n => parseInt(n, 10));
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return hhmm || '';
+  const period = h >= 12 ? 'PM' : 'AM';
+  let hour12 = h % 12;
+  if (hour12 === 0) hour12 = 12;
+  return `${hour12}:${String(m).padStart(2, '0')} ${period}`;
 };
 
 const BackIcon = ({ color, size }) => (
@@ -86,6 +120,7 @@ const generateModeSummary = mode => {
   let interceptCount = 0;
   let reelsCount = 0;
   for (const pkg of Object.keys(overrides)) {
+    if (overrides[pkg]?.enabled === false) continue; // switched off in this mode
     if (overrides[pkg]?.app_open_intercept) interceptCount++;
     if (overrides[pkg]?.reels_detection) reelsCount++;
   }
@@ -93,7 +128,9 @@ const generateModeSummary = mode => {
   if (interceptCount > 0 && reelsCount > 0) {
     parts.push('Full blocking');
   } else if (interceptCount > 0) {
-    parts.push('Intercepts on all apps');
+    parts.push(
+      `Intercepts on ${interceptCount} ${interceptCount === 1 ? 'app' : 'apps'}`,
+    );
   } else if (reelsCount > 0) {
     parts.push('Reels blocking');
   }
@@ -102,8 +139,16 @@ const generateModeSummary = mode => {
     parts.push(settings.delay_time_seconds + 's delay');
   }
 
+  if (settings.recurring_overlay) {
+    parts.push('Recurring overlay');
+  }
+
   if (mode.schedule) {
-    parts.push(mode.schedule.start_time + '–' + mode.schedule.end_time);
+    parts.push(
+      formatTime12(mode.schedule.start_time) +
+        '–' +
+        formatTime12(mode.schedule.end_time),
+    );
   } else if (mode.enabled) {
     parts.push('Manual');
   }
@@ -111,7 +156,7 @@ const generateModeSummary = mode => {
   return parts.join(', ') || 'No overrides';
 };
 
-const ModeCard = ({ modeId, mode, isActive, onToggleActive, onEdit }) => {
+const ModeCard = ({ modeId, mode, isActive, onToggleActive, onOpenDetails }) => {
   const accent = mode.color || L.charcoal;
 
   return (
@@ -127,6 +172,19 @@ const ModeCard = ({ modeId, mode, isActive, onToggleActive, onEdit }) => {
           <ModeIcon name={mode.icon} size={22} color={accent} />
         </View>
         <View style={styles.modeCardInfo}>
+          {/* In the text column, not floating: it used to cover the switch. */}
+          {isActive && (
+            <View
+              style={[
+                styles.activeBadge,
+                { backgroundColor: mode.color + '20' },
+              ]}
+            >
+              <Text style={[styles.activeBadgeText, { color: mode.color }]}>
+                Active Now
+              </Text>
+            </View>
+          )}
           <Text style={styles.modeCardName}>{mode.name}</Text>
           <Text style={styles.modeCardSummary} numberOfLines={2}>
             {generateModeSummary(mode)}
@@ -141,23 +199,11 @@ const ModeCard = ({ modeId, mode, isActive, onToggleActive, onEdit }) => {
       </View>
 
       <TouchableOpacity
-        onPress={() => onEdit(modeId, mode)}
+        onPress={() => onOpenDetails(modeId, mode)}
         style={styles.modeEditLink}
       >
-        <Text style={styles.modeEditLinkText}>
-          {mode.enabled ? 'Edit active mode ▸' : 'Edit ▸'}
-        </Text>
+        <Text style={styles.modeEditLinkText}>Rename &amp; schedule ▸</Text>
       </TouchableOpacity>
-
-      {isActive && (
-        <View
-          style={[styles.activeBadge, { backgroundColor: mode.color + '20' }]}
-        >
-          <Text style={[styles.activeBadgeText, { color: mode.color }]}>
-            Active Now
-          </Text>
-        </View>
-      )}
     </View>
   );
 };
@@ -171,6 +217,7 @@ const ModesScreen = ({ navigation }) => {
   const [editingMode, setEditingMode] = useState(null);
   const [modalVisible, setModalVisible] = useState(false);
   const [isNewMode, setIsNewMode] = useState(false);
+  const [notifsEnabled, setNotifsEnabled] = useState(true);
 
   const savedOpacity = useRef(new Animated.Value(0)).current;
   const savedTimer = useRef(null);
@@ -199,6 +246,11 @@ const ModesScreen = ({ navigation }) => {
           SettingsModule.getActiveMode(resolve),
         );
         setActiveModeId(activeId || null);
+
+        const notifsOn = await new Promise(resolve =>
+          SettingsModule.getModeNotifsEnabled(resolve),
+        );
+        setNotifsEnabled(notifsOn !== false);
 
         const modesJson = await new Promise(resolve =>
           SettingsModule.getModes(resolve),
@@ -286,7 +338,9 @@ const ModesScreen = ({ navigation }) => {
     [modes, showSaved],
   );
 
-  const handleEdit = useCallback((modeId, mode) => {
+  // Opens the metadata sheet (name / icon / colour / schedule) for a mode. The
+  // mode's blocking is edited from the home screen while it is active, not here.
+  const handleOpenDetails = useCallback((modeId, mode) => {
     setEditingModeId(modeId);
     setEditingMode(mode);
     setIsNewMode(false);
@@ -313,11 +367,23 @@ const ModesScreen = ({ navigation }) => {
   // alarms natively (ModeManager.setExactAlarm), which is good enough and
   // avoids an extra permission ask during mode creation.
   const handleSave = useCallback(
-    (modeId, updatedMode) => {
-      console.log('[ModesScreen] saving mode:', modeId);
+    (modeId, updatedMeta) => {
+      console.log('[ModesScreen] saving mode metadata:', modeId);
       LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
 
-      const updatedModes = { ...modes, [modeId]: updatedMode };
+      // Merge ONLY the metadata (name/icon/color/schedule) onto the existing
+      // mode so its policy_overrides / setting_overrides — edited from the home
+      // screen — are preserved. A brand-new mode starts from an empty-override
+      // skeleton so it has a valid shape before the user activates + edits it.
+      const base = modes[modeId] || {
+        enabled: false,
+        policy_overrides: {},
+        setting_overrides: { delay_time_seconds: 15 },
+      };
+      const updatedModes = {
+        ...modes,
+        [modeId]: { ...base, ...updatedMeta },
+      };
       setModes(updatedModes);
       SettingsModule.saveModes(JSON.stringify(updatedModes));
 
@@ -339,6 +405,16 @@ const ModesScreen = ({ navigation }) => {
       showSaved();
     },
     [modes, showSaved],
+  );
+
+  const handleToggleNotifs = useCallback(
+    value => {
+      console.log('[ModesScreen] mode notifications →', value);
+      setNotifsEnabled(value);
+      SettingsModule.setModeNotifsEnabled(value);
+      showSaved();
+    },
+    [showSaved],
   );
 
   const handleCloseModal = useCallback(() => {
@@ -389,8 +465,8 @@ const ModesScreen = ({ navigation }) => {
 
         <Text style={styles.sectionLabel}>YOUR MODES</Text>
         <Text style={styles.sectionCaption}>
-          Enable a mode to override your base settings. Tap a card to customize
-          it.
+          Turn a mode on to make it active, then edit what it blocks from the
+          home screen. Use “Rename &amp; schedule” to change its name or times.
         </Text>
 
         {modesList.map(([id, mode]) => (
@@ -400,7 +476,7 @@ const ModesScreen = ({ navigation }) => {
             mode={mode}
             isActive={id === activeModeId}
             onToggleActive={handleToggleActive}
-            onEdit={handleEdit}
+            onOpenDetails={handleOpenDetails}
           />
         ))}
 
@@ -412,12 +488,30 @@ const ModesScreen = ({ navigation }) => {
           <Text style={styles.createModeBtnText}>+ Create Mode</Text>
         </TouchableOpacity>
 
+        <Text style={styles.sectionLabel}>NOTIFICATIONS</Text>
+        <View style={styles.notifCard}>
+          <View style={styles.notifCardInfo}>
+            <Text style={styles.notifCardTitle}>Mode notifications</Text>
+            <Text style={styles.notifCardCaption}>
+              Alerts when a mode switches on or off, plus an ongoing badge while
+              modes set to stay-visible (like Bedtime) are active.
+            </Text>
+          </View>
+          <Switch
+            value={notifsEnabled}
+            onValueChange={handleToggleNotifs}
+            trackColor={{ false: '#D6D6D6', true: L.charcoal }}
+            thumbColor="#FFFFFF"
+          />
+        </View>
+
         <View style={styles.infoSection}>
           <Text style={styles.infoTitle}>How modes work</Text>
           <Text style={styles.infoText}>
-            Modes temporarily override your base settings when enabled. You can
-            schedule modes to activate automatically at specific times, or
-            enable them manually for on-demand control.
+            Only one mode is active at a time. Whatever mode is on is the one the
+            home screen edits — turn a mode on, then change what it blocks from
+            the home screen and its managed apps. Schedules can turn a mode on
+            automatically at set times.
           </Text>
         </View>
       </ScrollView>
@@ -429,7 +523,7 @@ const ModesScreen = ({ navigation }) => {
         <Text style={styles.savedToastText}>Saved</Text>
       </Animated.View>
 
-      <ModeEditorModal
+      <ModeMetaSheet
         visible={modalVisible}
         mode={editingMode}
         modeId={editingModeId}

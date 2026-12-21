@@ -1,7 +1,289 @@
 # Current Task
 
 **Date Started:** 2026-06-30
-**Status:** `[~] In progress — Modes take over settings + Default-mode gate`
+**Status:** `[x] Done — Home is the only mode editor; lock + editor page removed`
+
+## 2026-12-20 — Keep protection on (all phases) + monitoring after reboot (B28)
+
+**Branch:** `feature/onboarding-connectivity`, together with the onboarding work below.
+**Plan:** `.claude/plan/accessibility-turn-off-protection.md`. Details in `docs/TASKS.md`.
+
+Nothing acts unless the toggle is on. Tested on the `TEST_BREAK` emulator (Android 16). Phases 3–5 are
+installed on the Pixel 9 Pro XL, but the settings-page pause is not checked there; Samsung is untested.
+
+**Test gotchas:**
+- The emulator's Play Store updates WebView, which kills Break. Disable `com.android.vending` first.
+- Android drops services of apps that are not installed from the enabled list, so test
+  "other services are kept" with a real one (the system Accessibility Menu).
+
+- `uiautomator dump` restarts Break's service, which disarms the settings-page pause. Use screenshots there.
+- An active mode's overrides win over the app's own policy; remove them when testing a Reels-only app.
+
+## 2026-12-19 — Onboarding UI + connectivity pass
+
+**Branch:** `feature/onboarding-connectivity` (from `main`).
+
+Device walkthrough of a fresh install on the Pixel 9 Pro XL (Android 17, font scale 1.3).
+Fixed B23–B27 and the onboarding layout; details in `docs/TASKS.md`.
+
+**Device-test gotchas:**
+- `am force-stop com.Break` makes Android switch off its accessibility service. Use
+  `curl -X POST localhost:8081/reload` to reload JS instead.
+- Do not revoke usage access with `appops set --uid`: the Settings switch cannot clear it.
+- The debug "Open debugger to view warnings" banner covers the bottom button and eats taps.
+
+**Open:** the widget shows invented numbers (`home.js` calls `updateWidgetStats(85, 45, …)`);
+the "Testing" mode is still visible to users.
+
+## 2026-12-15 — Overlay flicker on YouTube Shorts (B21) + first-launch crash (B22)
+
+**Branch:** `bugs/shorts-overlay-flicker` (from `main`).
+
+**Found by:** on-device test of merged `main` on the Pixel 9 Pro XL.
+
+**B22:** manifest still declared `.lock.UninstallExpiryReceiver` (class deleted in
+`bea60ea`). First launch after install crashed with ClassNotFoundException and
+Android disabled the accessibility service. Fix: removed the `<receiver>`.
+
+**B21:** budget exhausted → "Time is up!" overlay shown, then dismissed ~100 ms
+later on every Shorts swipe. The overlay is the active window, so the scroll slow
+path saw no Shorts player and called `resetReelsState()`. Fix:
+`YouTubeShortsRules.canTrustExitVerdict()` — only a YouTube active root may end a
+Shorts session; used by both STATE_CHANGED (B19 guard) and the scroll path.
+Unit tests: `YouTubeShortsRulesTest.exitVerdict_*`.
+
+## 2026-12-14 — Reels Lock In shown over launch intercept (B20)
+
+**Branch:** `bugs/youtube-shorts-detection`.
+
+**Bug (user):** opening Instagram auto-scrolls Home, which tripped the Reels
+scroll trigger and showed the "Lock In" popup on top of the launch intercept.
+
+**Fix:** guard at the top of `ReelsInterventionService.triggerIntervention()` —
+if `eventRouter.isLaunchInterceptShowing()` is true, log `[LOCKIN_SUPPRESSED]`
+and return. All five Lock In call sites go through this method. Added
+`LaunchInterceptor.isShowing()` and `AppEventRouter.isLaunchInterceptShowing()`.
+Compiles; not yet checked on device.
+
+## 2026-12-14 — YouTube Shorts detection never triggers (B19) + overlay stuck after leaving Shorts (B15)
+
+**Branch:** `bugs/youtube-shorts-detection` (from `bugs/ui-save-and-shorts-detection`).
+
+**Bug (user):** with Shorts Detection saved ON, scrolling YouTube Shorts never
+built up budget or showed the intervention. Instagram Reels works.
+
+**Root cause (from logcat + `uiautomator dump` on the Pixel, YouTube 21.47.485):**
+three guards in `ReelsInterventionService` assumed "framework class name =
+YouTube's floating background overlay". But YouTube's REAL window root is the
+DecorView (`android.widget.FrameLayout`) and Home<->Shorts tab switches fire
+STATE_CHANGED with `android.view.ViewGroup`. Result:
+- scroll slow path dropped every Shorts swipe (`[BG_PLAYER] ... skipping`);
+- `isStillInReels()` reset state on the first heartbeat tick, ~1 s after any
+  detection (`[STILL_IN_REELS] ... framework class -> false`);
+- tab-switch STATE_CHANGED events were ignored (no entry/exit there).
+The "overlay" was a misdiagnosis: `reel_time_bar` is a window-sized node on EVERY
+YouTube screen and was used as a Tier 2 Shorts signal. Also dead:
+`youtube_controls_seekbar` (gone), Tier 3 "Shorts" text scan (B15 cause),
+Tier 3B action buttons (not in the a11y tree any more).
+
+**Fix:**
+- New pure-Java `shortform/detection/YouTubeShortsRules.java`: Shorts = a player
+  container (`reel_recycler`, `reel_player_page_container`, `reel_watch_player`,
+  `reel_watch_fragment_root`, legacy `shorts_*`) that is visible + full-screen +
+  in the active app window. Same shape as Instagram's detector.
+- `YouTubeDetector` = adapter (live tree -> rules) + `[YT_SHORTS]` logging +
+  YT_TREE_DUMP on a miss. Tiers 2/3/3B removed. `detect` == `detectStrict` verdict.
+- `YouTubeViewIds`: verified IDs; removed `reel_time_bar`, `shorts_shelf_container`,
+  seekbar / secondary IDs.
+- `ReelsInterventionService`: removed the 3 framework-class guards; STATE_CHANGED
+  while in Shorts only exits if the active root is YouTube; slow path + still-in
+  checks use `detectStrict`.
+- `FullScreenCheck.isFullScreenBounds()` (pure) extracted for tests.
+
+**Tests:** `YouTubeShortsRulesTest` (11) replays sanitized uiautomator fixtures in
+`android/app/src/test/resources/fixtures/youtube/`. Mutation check: putting
+`reel_time_bar` back fails 4 tests.
+
+**Device verification (2026-12-14, Pixel 9 Pro XL, YouTube 21.47.485):**
+- Home feed scrolling: 62 `[YT_SHORTS]` verdicts, all false; long-form: none true.
+- Shorts tab: `[SHORTS_ACTIVE] active=true tier=TIER1`; one continuous ~6 min session;
+  budget 0 -> 300000 ms, then `[BUDGET] Scroll budget EXHAUSTED` ->
+  `Triggering immediate intervention` -> `Overlay shown (Time is up!)`.
+- B15: with the budget exhausted, YouTube Home + long-form for ~100 s -> 22 verdicts,
+  all false, no overlay. Lock In -> `active=false reason=reset`, overlay removed.
+- Unchanged (pre-existing sticky design, same as Instagram): with the overlay up,
+  system Home leaves it over the launcher until Lock In is tapped.
+
+**Test-harness gotcha:** do NOT run `uiautomator dump` while verifying the service
+live — a UiAutomation connection suppresses accessibility services and causes
+`root null` resets / `onDestroy` that look like detection bugs.
+
+## 2026-12-14 — YouTube Shorts detection won't enable
+
+**Bug (user):** toggling Shorts Detection on for YouTube did nothing.
+
+**Root cause:** a stale pre-built JS bundle (`android/app/src/main/assets/index.android.bundle`,
+committed 2026-11-02 in "made apk") ships inside every debug APK. When the app
+can't reach Metro at launch it silently runs that bundle. On the phone the
+running JS still used the OLD save path (`setAppFeature` per feature -> base
+`app_policies`), while the active `default` mode's `policy_overrides` pinned
+YouTube `reels_detection: false`. Mode beats base, so the toggle never took
+effect. Device prefs confirmed: base `reels_detection=true`, Default mode
+override `false`, `active_mode=default`. None of the 2026-12-14 save fixes
+were in that bundle.
+
+**Fix:** `git rm` the stale bundle; ignored it in `.gitignore`; new
+`tests/static/test_085_no_stale_js_bundle_in_assets.py` fails if any `*.bundle`
+lands in `src/main/assets` again. Release builds still get their bundle from
+the RN Gradle plugin (`build/generated/assets`). Rebuilt APK verified to contain
+no `index.android.bundle`.
+
+**Still to confirm on device:** re-toggle YouTube Shorts Detection and check
+`adb logcat -s ReactNativeJS | findstr ActiveModeSettings` shows
+`saving com.google.android.youtube into mode default`.
+
+## 2026-12-14 — UI edits don't save / revert to old values
+
+**Bug (user):** adjustments in the UI don't stick; screens show older values again.
+
+**Root causes (save path wrote a different layer than load + enforcement read):**
+
+1. `components/shared/activeModeSettings.js` — with NO active mode, AppDetail
+   saved toggles into `modes.default.policy_overrides`, but AppDetail's load and
+   native `BreakPrefs.isFeatureEnabled` read base `app_policies` in that state.
+   Toggle → Save → reopen showed the old value and nothing was enforced.
+   Fix: no active mode → merge into base `app_policies` via `saveAppPolicies`.
+2. Forced-pause delay was written to the mode-wide
+   `setting_overrides.delay_time_seconds`, and `getEffectiveDelaySecs` lets that
+   beat the per-app value. Saving app B's delay replaced app A's.
+   Fix: new per-app map `app_delay_overrides[pkg]` inside the mode
+   (`BreakPrefs.MODE_APP_DELAY_OVERRIDES`), checked first in
+   `getEffectiveDelaySecs`. Mode-wide value is kept as the fallback.
+3. Customize scroll budget: steppers allow allowance 0–15 and window 45–240,
+   but `SettingsModule.saveScrollBudget` clamped 1–30 / 15–120 and
+   `VPNModule.setScrollBudget` did `Math.max(1, …)`. 0m and >120m snapped back.
+   Fix: shared `BreakPrefs.clampScrollAllowance/clampScrollWindow` (0–30, 15–240).
+
+**Ruled out:** `assertBaseSettingsEditable` (no-op), default-mode seeding (only on
+empty store), onboarding `complete()` (only on finishing setup), ModesScreen stale
+state (stack screen, remounts each visit).
+
+**Tests:** `tests/unit/activeModeSettings.test.js` (new). Jest 77/77 pass.
+`test_060_file_size_limit` fails, already failing at HEAD (BreakPrefs 1530,
+AppUsageMonitor 1627 lines); this change adds 64 lines to BreakPrefs.
+
+**Logging:** new `[ActiveModeSettings] no active mode → saving …` (JS) and
+`[POLICY] mode app delay override pkg=…` (native, TAG unchanged).
+
+## 2026-08-02 — Deletion prevention never fired (case-sensitivity bug)
+
+**Bug (user):** the deletion-prevention lock overlay never appeared when opening
+Settings → Apps → Break → Uninstall. 100% miss rate, not intermittent.
+
+**Root cause:** `UninstallScreenDetector.collectText()` returns
+`sb.toString().toLowerCase()`, but the app-name probe compared against the
+mixed-case literal `"Break"`. That condition could never be true, so `hasBreak`
+was permanently false and `detected = hasBreak && hasUninstall &&
+hasAppInfoMarker` was permanently false — `isOnBreakUninstallScreen()` always
+returned false and `ReelsInterventionService` never entered the show branch.
+The other two probes were unaffected because they already used lowercase
+literals (`"uninstall"`, and the all-lowercase `APP_INFO_MARKERS`).
+
+Everything downstream was already correct: the `uninstall_lock_enabled` opt-in
+gate, the `com.android.settings` dispatch, the 500ms debounce, the accessibility
+config, and `UninstallLockOverlay.show()`.
+
+**Changes — native:**
+
+- `uninstall/UninstallScreenDetector.java` — the app-name probe no longer uses a
+  hardcoded literal at all. New `resolveIdentityTokens(Context)` derives the
+  lowercased launcher label (`@string/app_name`) **and** the package id at
+  runtime and matches on either, cached in a `volatile String[]`. A rename of
+  `app_name` or `applicationId` can no longer silently disable the feature (the
+  repo already carries `Break`/`breqk` naming drift). Signature changed to
+  `isOnBreakUninstallScreen(Context ctx, AccessibilityNodeInfo root)`; falls back
+  to the package id if `loadLabel()` throws.
+- `ReelsInterventionService.java:539` — sole call site passes `this`.
+
+**Logging:** TAG `REELS_WATCH` and prefix `[UNINSTALL_WATCH]` unchanged, no new
+SharedPreferences keys → no `docs/LOGGING.md` edit needed. Two message strings
+changed (`Found 'Break' in node text=` → `Found app identity '<token>' in node
+text=`, plus a new `app identity tokens=[...]` line); LOGGING.md documents tags
+and prefixes, not individual messages.
+
+**Verified:** `./gradlew :app:compileDebugJavaWithJavac` clean (only a
+pre-existing deprecation note).
+**Not yet run on a device.** Worth exercising: enable deletion prevention in
+Customize, then Settings → Apps → Break and confirm
+`adb logcat -s REELS_WATCH | findstr UNINSTALL_WATCH` now reports
+`hasBreak=true ... -> detected=true` and the overlay appears.
+
+**Deliberately out of scope (user chose Phase 2 only)** — still open:
+
+- Uninstall started from a **launcher long-press** or the **Play Store** is never
+  inspected; only `com.android.settings` is watched, so those flows reach
+  `com.google.android.packageinstaller` / `com.android.vending` unblocked.
+- The BFS never recycles child nodes (node leak per scan), and `MAX_NODES = 500`
+  may be exhausted before all three signals are found on dense OEM Settings trees.
+
+## 2026-07-24 — Home screen edits the ACTIVE mode; lock + mode-editor removed
+
+**Bug (user):** editing settings from the home screen while Default mode was
+active "didn't save to the mode." Root cause: the `default` mode ships its own
+`policy_overrides` (e.g. IG intercept=false, reels=true), and native resolution
+(`isFeatureEnabled` / `getEffectiveSettingInt`) reads the active mode's overrides
+FIRST. But the home screens wrote to the **base** `app_policies` / prefs, which
+the active mode masked — the write landed but was invisible.
+
+**Decision (user):** remove the read-only lock and the separate mode-editor page.
+The home screens edit **whatever mode is active** (activate-to-edit); the Modes
+screen keeps only a tiny metadata sheet (name/icon/color/schedule). Per-app
+blocking + reels detection + forced-pause are per-mode; scroll budget, browser
+safety, deletion prevention, and the settings-lock stay global/shared.
+
+**Changes — native:**
+
+- `prefs/BreakPrefs.java` — `isBaseSettingsEditable()` / `assertBaseSettingsEditable()`
+  are now **always-true stubs** (the lock is gone; nothing to gate since writes go
+  into the active mode).
+- **No data migration needed.** The active mode's `policy_overrides` are read
+  FIRST and are already what the user experiences (base was masked all along), so
+  Default's curated/edited overrides stay authoritative; base remains a fallback
+  for keys a mode doesn't override. (An earlier "fold base into Default" migration
+  was written and then removed — on a fresh install it would have clobbered
+  Default's curated overrides with the generic all-true base seed.)
+- `bridge/SettingsModule.java` — `saveModes` now re-derives blocked_apps
+  (`syncBlockedAppsFromPolicies` + `dispatchBlockedAppsReload`) so an edit to the
+  ACTIVE mode's `policy_overrides` takes effect live (activation already synced; a
+  pure in-place edit did not). Gate guards on the base setters are now inert.
+
+**Changes — JS:**
+
+- `shared/activeModeSettings.js` (NEW, `[ActiveModeSettings]`) —
+  `saveAppSettingsToActiveMode(pkg, policy, delaySecs)` folds an app's boolean
+  policy keys into `modes[active].policy_overrides[pkg]` and the mode-wide
+  forced-pause into `setting_overrides.delay_time_seconds`, then `saveModes`.
+- `AppDetail/AppDetail.js` — removed the mode gate/banner; `handleSave` now writes
+  via the helper (single write path) instead of base `setAppFeature`. Message /
+  frequency / post-limit / free-break stay global as before.
+- `Customize/customize.js` — removed the mode gate/banner; scroll-budget re-sync
+  always runs (global setting).
+- `Modes/ModeMetaSheet.js` + `.styles.js` (NEW, `[ModeMeta]`) — metadata-only
+  editor (name/icon/color/schedule/delete). Replaces `ModeEditorModal`.
+- `Modes/ModesScreen.js` — switcher + "Rename & schedule" opens the metadata sheet;
+  `handleSave` merges only metadata, preserving each mode's overrides.
+- **Deleted:** `Modes/ModeEditorModal.js` (+styles), `shared/useDefaultModeGate.js`,
+  `shared/ModeGateBanner.js` (+styles). `TimePickerSheet.styles.js` palette import
+  redirected to `ModeMetaSheet.styles`.
+- `docs/LOGGING.md` — dropped `[ModeGate]` / `[ModeEditor]`, added
+  `[ActiveModeSettings]`, `[ModeMeta]`.
+
+**Verified:** eslint 0 errors (3 pre-existing warnings), jest 38/38, static
+`test_021` PASS / `test_041` SKIP, `:app:compileDebugJavaWithJavac` clean.
+**Not yet run on a device** — worth exercising: (1) editing IG/YT from Home while a
+non-default mode is active persists into that mode and takes effect live,
+(2) forced-pause is one value per mode, (3) a fresh install still shows Default's
+curated behavior (IG no intercept, YT no shorts detection).
 
 ## 2026-07-14 — Modes actually take over; base settings gated to Default mode
 

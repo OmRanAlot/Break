@@ -16,6 +16,13 @@
     
 
 
+    <!-- "Keep protection on": lets Break turn its own accessibility service back on.
+         Android ignores this unless the user grants it once from a computer:
+         adb shell pm grant com.Break android.permission.WRITE_SECURE_SETTINGS
+         Used only by accessibility/AccessibilityRestorer. -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
+
     <!-- Exact alarms for mode scheduling (Bedtime, Study Mode, etc.) -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -29,6 +36,14 @@
         we still see every launcher-visible app via this LAUNCHER intent declaration.
     -->
     <queries>
+        <!-- Supported-app catalog: components/managedApps/manifest.js. -->
+        <package android:name="com.instagram.android" />
+        <package android:name="com.google.android.youtube" />
+        <package android:name="com.zhiliaoapp.musically" />
+        <package android:name="com.reddit.frontpage" />
+        <package android:name="com.twitter.android" />
+        <package android:name="com.snapchat.android" />
+        <package android:name="com.facebook.katana" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -97,20 +112,6 @@
         </receiver>
 
         <!--
-            Uninstall-lock expiry receiver.
-            Fired by AlarmManager when the 24-hour (or debug 60-second) cooldown elapses.
-            Also handles BOOT_COMPLETED to re-schedule the alarm after a device reboot.
-            Logcat tag: UNINSTALL_LOCK
-        -->
-        <receiver
-            android:name=".lock.UninstallExpiryReceiver"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-            </intent-filter>
-        </receiver>
-
-        <!--
             Legacy native accessibility gate. No longer the launcher: the React
             Native onboarding (PermissionsScreen) now requests the accessibility
             permission with proper UI, so this all-black pre-RN gate is bypassed.
@@ -130,7 +131,7 @@
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
-            android:theme="@style/Theme.AppCompat.Light.NoActionBar"
+            android:theme="@style/MainActivityTheme"
             android:label="@string/app_name"
             android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
             android:windowSoftInputMode="adjustResize">
