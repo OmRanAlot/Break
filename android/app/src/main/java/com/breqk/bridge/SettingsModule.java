@@ -1,4 +1,5 @@
 package com.Break.bridge;
+import com.Break.accessibility.AccessibilityStatus;
 import com.Break.prefs.BreakPrefs;
 import com.Break.mode.ModeManager;
 import com.Break.widget.BreakWidgetProvider;
@@ -975,18 +976,9 @@ public class SettingsModule extends ReactContextBaseJavaModule {
      */
     @ReactMethod
     public void isContentFilterServiceEnabled(Callback callback) {
-        try {
-            String enabled = Settings.Secure.getString(
-                    reactContext.getContentResolver(),
-                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-            boolean active = enabled != null &&
-                    enabled.contains("com.Break/com.Break.ReelsInterventionService");
-            Log.d(TAG, "[FILTER] accessibilityServiceEnabled=" + active);
-            callback.invoke(active);
-        } catch (Exception e) {
-            Log.e(TAG, "[FILTER] isContentFilterServiceEnabled error: " + e.getMessage());
-            callback.invoke(false);
-        }
+        boolean active = AccessibilityStatus.isEnabled(reactContext);
+        Log.d(TAG, "[FILTER] accessibilityServiceEnabled=" + active);
+        callback.invoke(active);
     }
 
     // ═══════════════════════════════════════════════════════════════════════════

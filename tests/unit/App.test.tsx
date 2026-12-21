@@ -31,11 +31,17 @@ jest.mock('@react-navigation/native', () => ({
 jest.mock('react-native-safe-area-context', () => ({
   SafeAreaProvider: ({ children }: any) => children,
 }));
+const mockDiscard = jest.fn();
+jest.mock('../../components/shared/launchLink', () => ({
+  discardLaunchLink: () => mockDiscard(),
+  takeLaunchLink: jest.fn(),
+}));
 const settings = NativeModules.SettingsModule;
 const vpn = NativeModules.VPNModule;
 let renderer: Renderer.ReactTestRenderer;
 afterEach(async () => {
   await act(async () => renderer?.unmount());
+  mockDiscard.mockClear();
 });
 async function render(state: any, granted = true) {
   settings.getOnboardingState.mockResolvedValue(JSON.stringify(state));
@@ -83,6 +89,17 @@ test('legacy completed setup enters Home when permissions are granted', async ()
   expect(
     renderer.root.findAllByProps({ testID: 'home' }).length,
   ).toBeGreaterThan(0);
+});
+test('setup and repair drop the launch link; going straight Home keeps it', async () => {
+  const done = { ...EMPTY_DRAFT, completed: true, requiresPermissions: true };
+  await render(done);
+  expect(mockDiscard).not.toHaveBeenCalled();
+  await act(async () => renderer.unmount());
+  await render(done, false);
+  expect(mockDiscard).toHaveBeenCalledTimes(1);
+  await act(async () => renderer.unmount());
+  await render(EMPTY_DRAFT);
+  expect(mockDiscard).toHaveBeenCalledTimes(2);
 });
 test('a storage read failure presents Retry rather than entering Home', async () => {
   settings.getOnboardingState.mockRejectedValueOnce(

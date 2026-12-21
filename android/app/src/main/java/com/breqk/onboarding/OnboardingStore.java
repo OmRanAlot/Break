@@ -1,16 +1,16 @@
 package com.Break.onboarding;
 
-import android.app.AppOpsManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.os.Build;
-import android.os.Process;
 import android.provider.Settings;
-import com.Break.ReelsInterventionService;
+import com.Break.accessibility.AccessibilityGuard;
+import com.Break.accessibility.AccessibilityStatus;
 import com.Break.lock.SettingsLockManager;
+import com.Break.monitor.ServiceHelper;
 import com.Break.prefs.BreakPrefs;
 import com.Break.service.BreakVpnService;
 import org.json.JSONArray;
@@ -33,7 +33,7 @@ public final class OnboardingStore {
                     .put("version", 1).put("completed", legacy).put("legacy", legacy)
                     .put("step", 0).put("selections", new JSONArray())
                     .put("duration", 15).put("reminder", "Why am I opening this?")
-                    .put("deletionProtection", false);
+                    .put("deletionProtection", false).put("keepProtection", false);
             SharedPreferences.Editor edit = prefs.edit()
                     .putString(BreakPrefs.KEY_ONBOARDING_STATE, state.toString());
             if (!legacy) {
@@ -60,6 +60,20 @@ public final class OnboardingStore {
     public static boolean isFreshSetup(Context context) {
         try { return !read(context).optBoolean("legacy", true); }
         catch (Exception e) { return false; }
+    }
+
+    /**
+     * True while first-run (or reopened) setup is unfinished. Schedules must not switch
+     * modes during this time: setup only completes in Default mode, and the user has no
+     * screen to leave another mode from (B23). Unreadable state counts as finished so a
+     * storage fault cannot disable schedules for good.
+     */
+    public static boolean isSetupPending(Context context) {
+        try { return !read(context).getBoolean("completed"); }
+        catch (Exception e) {
+            android.util.Log.w("OnboardingStore", "[SETUP] Could not read setup state; allowing schedules", e);
+            return false;
+        }
     }
 
     /** Looks up explicit catalog packages, including system apps; never enumerates user apps. */
@@ -89,7 +103,9 @@ public final class OnboardingStore {
         if (reminder.length() > 80) throw new IllegalArgumentException("Keep the reminder within 80 characters.");
         current.put("step", step).put("selections", draft.getJSONArray("selections"))
                 .put("duration", duration).put("reminder", reminder)
-                .put("deletionProtection", draft.getBoolean("deletionProtection"));
+                .put("deletionProtection", draft.getBoolean("deletionProtection"))
+                // Absent in drafts saved before this choice existed.
+                .put("keepProtection", draft.optBoolean("keepProtection", false));
         commitState(context, current);
         return current;
     }
@@ -100,7 +116,8 @@ public final class OnboardingStore {
         if (state.optBoolean("legacy") || state.getJSONArray("selections").length() != 0)
             throw new IllegalStateException("Use app settings to change your existing setup.");
         assertEditable(context, new HashSet<>(BreakPrefs.getAppPolicies(context).keySet()));
-        state.put("completed", false).put("step", 1);
+        state.put("completed", false).put("step", 1)
+                .put("keepProtection", AccessibilityGuard.isEnabled(context));
         commitState(context, state);
         return state;
     }
@@ -111,16 +128,8 @@ public final class OnboardingStore {
     }
 
     public static boolean permissionsGranted(Context context) {
-        AppOpsManager ops = (AppOpsManager) context.getSystemService(Context.APP_OPS_SERVICE);
-        boolean usage = ops != null && ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS,
-                Process.myUid(), context.getPackageName()) == AppOpsManager.MODE_ALLOWED;
-        String enabled = Settings.Secure.getString(context.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-        ComponentName service = new ComponentName(context, ReelsInterventionService.class);
-        boolean accessibility = false;
-        if (enabled != null) for (String entry : enabled.split(":")) {
-            if (service.equals(ComponentName.unflattenFromString(entry))) accessibility = true;
-        }
-        return usage && Settings.canDrawOverlays(context) && accessibility;
+        return ServiceHelper.hasUsageAccess(context) && Settings.canDrawOverlays(context)
+                && AccessibilityStatus.isEnabled(context);
     }
 
     private static void assertEditable(Context context, Set<String> packages) {
@@ -152,6 +161,11 @@ public final class OnboardingStore {
         // Existing consent can only be removed through Customize's disable-pause flow.
         if (BreakPrefs.isUninstallLockEnabled(context) && !protect)
             throw new IllegalStateException("Change deletion protection in Settings first.");
+        boolean keepOn = draft.getBoolean("keepProtection");
+        if (selected.isEmpty() && keepOn && !AccessibilityGuard.isEnabled(context))
+            throw new IllegalArgumentException("Choose apps before turning on Keep protection on.");
+        if (AccessibilityGuard.isEnabled(context) && !keepOn && !selected.isEmpty())
+            throw new IllegalStateException("Change Keep protection on in Settings first.");
         Set<String> all = new HashSet<>(BreakPrefs.getAppPolicies(context).keySet());
         all.addAll(supported);
         assertEditable(context, all);
@@ -199,6 +213,8 @@ public final class OnboardingStore {
             if (!selected.isEmpty()) startMonitoring(context);
             draft.put("completed", true).put("step", 5);
             commitState(context, draft);
+            // Last, so a failed activation never leaves protection on.
+            if (keepOn && !AccessibilityGuard.isEnabled(context)) AccessibilityGuard.setEnabled(context, true);
             return read(context);
         } catch (Exception failure) {
             // Restore only the keys this operation owns, retaining the saved draft.

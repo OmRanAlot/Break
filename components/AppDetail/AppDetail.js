@@ -35,7 +35,10 @@ import Svg, { Path } from 'react-native-svg';
 import { MANAGED_APPS } from '../managedApps/manifest';
 import useSettingsLock from '../Customize/useSettingsLock';
 import SettingsLockGate from '../Customize/SettingsLockGate';
-import { saveAppSettingsToActiveMode } from '../shared/activeModeSettings';
+import {
+  resolveAppPolicy,
+  saveAppSettingsToActiveMode,
+} from '../shared/activeModeSettings';
 import { styles, L } from './AppDetail.styles';
 import InterceptCustomization from './InterceptCustomization';
 import ApplyAllModal from './ApplyAllModal';
@@ -138,7 +141,7 @@ const AppDetail = ({ navigation, route }) => {
         if (activeId && parsedModes[activeId]?.policy_overrides) {
           const overrides =
             parsedModes[activeId].policy_overrides[packageName] || {};
-          p = { ...p, ...overrides };
+          p = resolveAppPolicy(p, overrides);
         }
 
         setPolicy(p);

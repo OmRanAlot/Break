@@ -36,6 +36,8 @@ import java.util.Set;
  */
 public final class BreakPrefs {
     public static final String KEY_ONBOARDING_STATE = "onboarding_state";
+    /** Per-app master switch inside a policy object (AppDetail "Enable"). */
+    public static final String POLICY_ENABLED = "enabled";
 
     // ── Preferences file name ────────────────────────────────────────────────
     public static final String PREFS_NAME = "Break_prefs";
@@ -262,6 +264,22 @@ public final class BreakPrefs {
     public static final long MIN_CONFIG_COOLDOWN_MS = 24L * 60 * 60 * 1000;
     /** Maximum cooldown the onboarding adjuster allows: 7 days (1 week). */
     public static final long MAX_CONFIG_COOLDOWN_MS = 7L * 24 * 60 * 60 * 1000;
+
+    // ── Keep protection on (accessibility guard) ───────────────────────────────
+    // Opt-in (default OFF). Responds when Break's accessibility service is switched off.
+    // See com.Break.accessibility.AccessibilityGuard. Times are epoch ms.
+    public static final String KEY_ACC_GUARD_ENABLED = "acc_guard_enabled";
+    public static final String KEY_ACC_GUARD_CONSENT_VERSION = "acc_guard_consent_version";
+    public static final String KEY_ACC_GUARD_CONSENT_AT = "acc_guard_consent_at";
+    /** True once the service has been on, so first-time setup is never treated as a turn-off. */
+    public static final String KEY_ACC_GUARD_SEEN_ON = "acc_guard_seen_on";
+    /** Last reminder for the current turn-off; absent while the service is on. */
+    public static final String KEY_ACC_GUARD_LAST_NOTIFIED_AT = "acc_guard_last_notified_at";
+    /** Start of the current self turn-on window, and how many were made in it. */
+    public static final String KEY_ACC_GUARD_RESTORE_WINDOW_AT = "acc_guard_restore_window_at";
+    public static final String KEY_ACC_GUARD_RESTORE_COUNT = "acc_guard_restore_count";
+    /** Change when the text in KeepProtectionInfoModal.js changes meaning. */
+    public static final String ACC_GUARD_CONSENT_VERSION_CURRENT = "2026-12-20-v2";
 
     // ── Settings Change Lock ───────────────────────────────────────────────────
     // Opt-in (default OFF, like the uninstall lock). When enabled, each settings
@@ -665,6 +683,12 @@ public final class BreakPrefs {
         // Check active mode overrides first
         String activeMode = prefs.getString(KEY_ACTIVE_MODE, "");
         if (activeMode != null && !activeMode.isEmpty()) {
+            // The app's master "Enable" switch in this mode turns every feature off (B24).
+            if (Boolean.FALSE.equals(getModeFeatureOverride(context, activeMode, packageName, POLICY_ENABLED))) {
+                Log.d(TAG, "[POLICY] isFeatureEnabled pkg=" + packageName + " feature=" + featureKey
+                        + " → false (app disabled in mode '" + activeMode + "')");
+                return false;
+            }
             Boolean modeOverride = getModeFeatureOverride(context, activeMode, packageName, featureKey);
             if (modeOverride != null) {
                 Log.d(TAG, "[POLICY] isFeatureEnabled pkg=" + packageName + " feature=" + featureKey
@@ -675,7 +699,9 @@ public final class BreakPrefs {
 
         // Fall through to base policy
         Map<String, Boolean> policy = getAppPolicy(context, packageName);
-        boolean enabled = Boolean.TRUE.equals(policy.get(featureKey));
+        // Absent means enabled: policies saved before the switch existed have no such key.
+        boolean enabled = Boolean.TRUE.equals(policy.get(featureKey))
+                && !Boolean.FALSE.equals(policy.get(POLICY_ENABLED));
         Log.d(TAG, "[POLICY] isFeatureEnabled pkg=" + packageName + " feature=" + featureKey
                 + " → " + enabled + " (base policy)");
         return enabled;
@@ -1181,6 +1207,11 @@ public final class BreakPrefs {
             testSchedule.put("end_time", hhmmFromNow(4));
             testSchedule.put("days", new org.json.JSONArray(new int[] { 0, 1, 2, 3, 4, 5, 6 }));
             testing.put("schedule", testSchedule);
+            if (com.Break.onboarding.OnboardingStore.isFreshSetup(context)) {
+                // B23: on a new install this window opened ~2 min into onboarding and
+                // blocked it from finishing. "Quick test" in the editor still arms one.
+                testing.remove("schedule");
+            }
             modes.put("testing", testing);
 
             saveModes(context, modes);

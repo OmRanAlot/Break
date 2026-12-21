@@ -31,12 +31,14 @@ import ReflectionDetailScreen from './components/Reflections/ReflectionDetailScr
 import {
   NavigationContainer,
   createNavigationContainerRef,
+  type LinkingOptions,
 } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 
 import { allGranted, parseSetup } from './components/Permissions/setupState';
+import { discardLaunchLink, takeLaunchLink } from './components/shared/launchLink';
 
 const { VPNModule, SettingsModule } = NativeModules;
 const Stack = createNativeStackNavigator();
@@ -52,12 +54,19 @@ export const navigationRef = createNavigationContainerRef();
  * Maps Break://browser/:platform → Browser screen.
  * Works for both cold start and warm start (singleTask launchMode).
  */
-const linking = {
+const linking: LinkingOptions<any> = {
   prefixes: ['Break://'],
+  getInitialURL: takeLaunchLink,
   config: {
+    // Puts Home under a cold-start deep link so closing the Browser has
+    // somewhere to go (widget buttons start the app this way).
+    initialRouteName: 'Home',
     screens: {
       // Browser is directly on the stack — deep link resolves correctly without tabs
       Browser: 'browser/:platform',
+      // Opened by AccessibilityPagePause ("Turn off in Break"). Not in the manifest's
+      // filter, so websites cannot open it.
+      Customize: 'customize',
     },
   },
 };
@@ -118,11 +127,13 @@ const App = () => {
       const state = parseSetup(await SettingsModule.getOnboardingState());
       setSetup(state);
       if (!state.completed) {
+        discardLaunchLink();
         setRoute('setup');
       } else if (
         state.requiresPermissions &&
         !allGranted(await VPNModule.checkPermissions())
       ) {
+        discardLaunchLink();
         setRoute('repair');
       } else {
         setRoute('home');
@@ -172,7 +183,9 @@ const App = () => {
   if (route === 'setup' || route === 'repair') {
     return (
       <SafeAreaProvider>
-        <KeyboardProvider>
+        {/* Translucent: setup paints its own background behind the system bars and
+            insets itself with SafeAreaView. */}
+        <KeyboardProvider statusBarTranslucent navigationBarTranslucent>
           <PermissionsScreen
             key={route}
             initialState={setup}

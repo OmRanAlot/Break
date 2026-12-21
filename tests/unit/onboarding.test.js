@@ -149,7 +149,12 @@ test('permission denial stays pending; Settings return rechecks and advances', a
   });
   await render({ ...EMPTY_DRAFT, step: 3, selections: [youtube] });
   expect(button('Enable Display Over Apps')).toBeDefined();
-  await press('Check permissions again');
+  const recheck = renderer.root.findAllByProps({
+    accessibilityLabel: 'Check permissions again',
+  })[0];
+  await act(async () => {
+    await recheck.props.onPress();
+  });
   expect(button('Enable Display Over Apps')).toBeDefined();
   vpn.checkPermissions.mockResolvedValue({
     usage: true,
@@ -160,6 +165,44 @@ test('permission denial stays pending; Settings return rechecks and advances', a
     for (const listener of listeners) listener('active');
   });
   expect(text()).toContain('Review and activate');
+});
+test('Back is absent on the first step and returns on later steps', async () => {
+  const backs = () =>
+    renderer.root.findAllByProps({ accessibilityLabel: 'Back' });
+  await render();
+  expect(backs()).toHaveLength(0);
+  await press('Get started');
+  expect(backs().length).toBeGreaterThan(0);
+});
+test('permission step explains which grant it needs, its place in the list and privacy', async () => {
+  vpn.checkPermissions.mockResolvedValue({
+    usage: false,
+    overlay: false,
+    accessibility: false,
+  });
+  await render({ ...EMPTY_DRAFT, step: 3, selections: [youtube] });
+  expect(text()).toContain('Permission 1 of 3');
+  expect(text()).toContain('enable Break’s accessibility service');
+  // The service does read the screen, so the copy must say so.
+  expect(text()).toContain('reads what is on screen');
+  expect(text()).toContain('never sent anywhere');
+});
+test('tapping "Write my own reminder" again keeps what was already typed', async () => {
+  await render({
+    ...EMPTY_DRAFT,
+    step: 2,
+    selections: [youtube],
+    reminder: 'Find a tutorial',
+  });
+  const own = renderer.root.findAllByProps({
+    accessibilityLabel: 'Write my own reminder',
+  })[0];
+  await act(async () => {
+    own.props.onPress();
+  });
+  expect(renderer.root.findByType(TextInput).props.value).toBe(
+    'Find a tutorial',
+  );
 });
 test('activation failure retains review and a successful retry alone shows success', async () => {
   await render({ ...EMPTY_DRAFT, step: 4, selections: [youtube] });
@@ -211,6 +254,42 @@ test('no-app completion skips app configuration and permissions, even when looku
   expect(onComplete).not.toHaveBeenCalled();
   await press('Go to Home');
   expect(onComplete).toHaveBeenCalled();
+});
+describe('Keep protection on', () => {
+  const toggle = () =>
+    renderer.root.findAllByProps({ accessibilityLabel: 'Keep protection on' });
+  const tap = async label => {
+    const target = renderer.root
+      .findAllByProps({ accessibilityLabel: label })
+      .find(node => node.props.onPress);
+    await act(async () => target.props.onPress());
+  };
+  const submitted = () =>
+    JSON.parse(settings.completeOnboarding.mock.calls.at(-1)[0]);
+
+  test('is unselected and submitted as off by default', async () => {
+    await render({ ...EMPTY_DRAFT, step: 4, selections: [youtube] });
+    expect(
+      toggle().find(node => node.props.accessibilityState).props
+        .accessibilityState.checked,
+    ).toBe(false);
+    await press('Activate pauses');
+    expect(submitted().keepProtection).toBe(false);
+  });
+  test('needs consent before it is selected', async () => {
+    await render({ ...EMPTY_DRAFT, step: 4, selections: [youtube] });
+    await tap('Keep protection on');
+    await tap('Cancel');
+    await press('Activate pauses');
+    expect(submitted().keepProtection).toBe(false);
+  });
+  test('is submitted after consent', async () => {
+    await render({ ...EMPTY_DRAFT, step: 4, selections: [youtube] });
+    await tap('Keep protection on');
+    await tap('Turn on Keep protection on');
+    await press('Activate pauses');
+    expect(submitted().keepProtection).toBe(true);
+  });
 });
 test('permission repair does not write drafts or reset settings', async () => {
   settings.getOnboardingState.mockResolvedValue(

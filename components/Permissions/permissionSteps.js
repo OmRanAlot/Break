@@ -19,12 +19,12 @@ export const PERMISSION_STEPS = [
     permKey: 'accessibility',
     Icon: TargetIcon,
     headline: 'Allow Accessibility',
-    body: 'This lets Break notice when you open one of your chosen apps so it can step in with a pause. Android will ask you to enable Break?s accessibility service.',
+    body: 'This lets Break spot Reels, Shorts and blocked websites so it can step in. Android will ask you to enable Break’s accessibility service.',
     cta: 'Enable Accessibility',
     reassurance: (
       <>
-        Nothing you do is read, stored, or sent. Break has no servers and
-        collects <Text style={strongStyle}>no data at all</Text>.
+        Break reads what is on screen to recognize these, on your phone only. It
+        is <Text style={strongStyle}>never sent anywhere</Text>.
       </>
     ),
     request: () => VPNModule.requestAccessibilityPermission(),
@@ -37,8 +37,8 @@ export const PERMISSION_STEPS = [
     cta: 'Enable Usage Access',
     reassurance: (
       <>
-        Usage stays on-device and is never uploaded. There is no account and{' '}
-        <Text style={strongStyle}>no data is collected</Text>.
+        Usage stays on this phone and is{' '}
+        <Text style={strongStyle}>never uploaded</Text>. There is no account.
       </>
     ),
     request: () => VPNModule.requestPermissions(),
@@ -47,12 +47,12 @@ export const PERMISSION_STEPS = [
     permKey: 'overlay',
     Icon: LayersIcon,
     headline: 'Allow Display Over Apps',
-    body: "This lets the breathing pause appear on top of the app you opened. The pause uses the duration and reminder you chose.",
+    body: 'This lets the breathing pause appear on top of the app you opened. Android shows a list of apps: pick Break, then allow it.',
     cta: 'Enable Display Over Apps',
     reassurance: (
       <>
-        Break only shows the pause — it sees nothing underneath and{' '}
-        <Text style={strongStyle}>collects no data whatsoever</Text>.
+        Break uses this only to show its pauses. It does{' '}
+        <Text style={strongStyle}>not let Break read other apps</Text>.
       </>
     ),
     request: () => VPNModule.requestOverlayPermission(),

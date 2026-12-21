@@ -12,6 +12,9 @@ import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { T } from './theme';
 import { ShieldIcon, CheckIcon } from './icons';
 
+/** Grows the small text-only Back control to a ~48dp touch target. */
+const BACK_HIT_SLOP = { top: 14, bottom: 14, left: 20, right: 20 };
+
 /** Full-width charcoal pill — the primary CTA on every screen. */
 export const PillButton = ({ label, onPress, disabled = false }) => (
   <TouchableOpacity
@@ -33,19 +36,24 @@ export const Eyebrow = ({ children, style }) => (
 
 /**
  * Header row used on the setup steps: a "‹ Back" affordance on the left and a
- * step counter on the right ("Step 1 of 3").
+ * step counter on the right ("Step 1 of 3"). Back is omitted without `onBack`.
  */
 export const StepHeader = ({ onBack, stepLabel }) => (
   <View style={styles.headerRow}>
-    <TouchableOpacity
-      onPress={onBack}
-      disabled={!onBack}
-      activeOpacity={0.6}
-      accessibilityRole="button"
-      accessibilityLabel="Back"
-    >
-      <Text style={styles.backText}>‹ Back</Text>
-    </TouchableOpacity>
+    {onBack ? (
+      <TouchableOpacity
+        onPress={onBack}
+        activeOpacity={0.6}
+        hitSlop={BACK_HIT_SLOP}
+        accessibilityRole="button"
+        accessibilityLabel="Back"
+      >
+        <Text style={styles.backText}>‹ Back</Text>
+      </TouchableOpacity>
+    ) : (
+      // Keeps the step counter on the right when there is nowhere to go back to.
+      <View />
+    )}
     {stepLabel ? <Text style={styles.stepText}>{stepLabel}</Text> : null}
   </View>
 );
@@ -65,7 +73,7 @@ export const ProgressDots = ({ total, active }) => (
   </View>
 );
 
-/** Shield-backed "no data collected" reassurance card on the permission screens. */
+/** Shield-backed privacy reassurance card on the permission screens. */
 export const ReassuranceCard = ({ children }) => (
   <View style={styles.reassureCard}>
     <View style={styles.reassureIcon}>
@@ -189,7 +197,10 @@ export const Segmented = ({
 const styles = StyleSheet.create({
   pill: {
     width: '100%',
-    height: 54,
+    // minHeight (not height) so large system font sizes are not clipped.
+    minHeight: 54,
+    paddingVertical: 12,
+    paddingHorizontal: 20,
     borderRadius: 27,
     backgroundColor: T.inkDeep,
     alignItems: 'center',
@@ -201,6 +212,7 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
     letterSpacing: 0.2,
+    textAlign: 'center',
   },
 
   eyebrow: {
@@ -215,9 +227,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 18,
+    minHeight: 24,
+    marginBottom: 14,
   },
-  backText: { fontSize: 13, color: T.faint, fontWeight: '600' },
+  backText: { fontSize: 14, color: T.faint, fontWeight: '600' },
   stepText: {
     fontSize: 12,
     fontWeight: '600',
@@ -308,10 +321,10 @@ const styles = StyleSheet.create({
   segment: {
     flex: 1,
     alignItems: 'center',
-    paddingVertical: 7,
+    paddingVertical: 11,
     borderRadius: 8,
   },
   segmentActive: { backgroundColor: T.bg },
-  segmentText: { fontSize: 13, fontWeight: '600', color: '#8d8980' },
+  segmentText: { fontSize: 14, fontWeight: '600', color: T.dim },
   segmentTextActive: { color: T.inkDeep },
 });

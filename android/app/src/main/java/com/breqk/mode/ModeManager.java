@@ -1,4 +1,5 @@
 package com.Break.mode;
+import com.Break.onboarding.OnboardingStore;
 import com.Break.prefs.BreakPrefs;
 import com.Break.service.BreakVpnService;
 import com.Break.monitor.ServiceHelper;
@@ -240,7 +241,11 @@ public final class ModeManager {
             registerScheduleAlarms(context, modeId);
             return;
         }
-        activate(context, modeId, "schedule");
+        if (OnboardingStore.isSetupPending(context)) {
+            Log.i(TAG, "[SCHEDULE] Setup not finished — skipping activation of '" + modeId + "'");
+        } else {
+            activate(context, modeId, "schedule");
+        }
         // Re-register alarm for next day
         registerScheduleAlarms(context, modeId);
     }
@@ -337,10 +342,20 @@ public final class ModeManager {
      * (force-stop clears AlarmManager registrations). Conversely, if the active
      * mode was schedule-driven and its window is over, deactivate it.
      * Never stomps a non-default mode the user activated manually.
+     * While setup is unfinished no schedule may run, and one that already is gets
+     * released, so onboarding can always complete (B23).
      */
     public static void applyCurrentScheduleState(Context context) {
         String activeMode = BreakPrefs.getActiveMode(context);
         String source = getActiveModeSource(context);
+        if (OnboardingStore.isSetupPending(context)) {
+            boolean isScheduledModeActive = "schedule".equals(source)
+                    && !activeMode.isEmpty() && !"default".equals(activeMode);
+            Log.i(TAG, "[SCHEDULE] Setup not finished — schedules paused, releasing active mode="
+                    + isScheduledModeActive);
+            if (isScheduledModeActive) deactivate(context);
+            return;
+        }
         if (isManualNonDefault(activeMode, source)) {
             Log.d(TAG, "[SCHEDULE] Manual mode '" + activeMode + "' active — skipping schedule check");
             return;

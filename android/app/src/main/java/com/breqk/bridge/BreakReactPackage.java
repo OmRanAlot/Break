@@ -23,6 +23,7 @@ public class BreakReactPackage implements ReactPackage {
         modules.add(new VPNModule(reactContext));
         modules.add(new SettingsModule(reactContext));
         modules.add(new ReflectionModule(reactContext));
+        modules.add(new AccessibilityGuardModule(reactContext));
         return modules;
     }
 
